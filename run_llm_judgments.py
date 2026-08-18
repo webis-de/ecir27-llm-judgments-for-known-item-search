@@ -9,9 +9,11 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
+from string import Formatter
 from typing import Any, TextIO
 
 import click
+import yaml
 from minima_llm import (
     MinimaLlmConfig,
     MinimaLlmFailure,
@@ -37,6 +39,13 @@ class JudgmentFailure:
     query_id: str
     doc_id: str
     reason: str
+
+
+@dataclass(frozen=True)
+class PromptDefinition:
+    name: str
+    system_message: str
+    template: str
 
 
 def check_environment(environment: Mapping[str, str] = os.environ) -> None:
@@ -89,13 +98,79 @@ def default_cache_dir(input_file: Path, model: str) -> Path:
     ).resolve()
 
 
-def load_prompt_template(prompt: str) -> str:
-    prompt_path = UMBRELA_PROMPTS[prompt]
-    return (
-        files("umbrela")
-        .joinpath(prompt_path)
-        .read_text(encoding="utf-8")
-        .strip()
+def load_prompt(prompt: str) -> PromptDefinition:
+    builtin_name = prompt.lower()
+    if builtin_name in UMBRELA_PROMPTS:
+        template = (
+            files("umbrela")
+            .joinpath(UMBRELA_PROMPTS[builtin_name])
+            .read_text(encoding="utf-8")
+            .strip()
+        )
+        return PromptDefinition(
+            name=builtin_name,
+            system_message="You are a helpful assistant.",
+            template=template,
+        )
+
+    prompt_path = Path(prompt)
+    if not prompt_path.is_file():
+        raise click.ClickException(
+            f"Prompt must be a built-in name or an existing YAML file: {prompt}"
+        )
+
+    try:
+        data = yaml.safe_load(prompt_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as error:
+        raise click.ClickException(
+            f"Invalid prompt YAML in {prompt_path}: {error}"
+        ) from error
+
+    if not isinstance(data, dict):
+        raise click.ClickException(
+            f"Prompt YAML in {prompt_path} must contain a mapping."
+        )
+
+    template = data.get("prefix_user")
+    system_message = data.get("system_message", "")
+    if not isinstance(template, str):
+        raise click.ClickException(
+            f"Prompt YAML in {prompt_path} must define prefix_user as a string."
+        )
+    if not isinstance(system_message, str):
+        raise click.ClickException(
+            f"Prompt YAML in {prompt_path} must define system_message as a string."
+        )
+
+    try:
+        placeholders = {
+            field_name
+            for _, field_name, _, _ in Formatter().parse(template)
+            if field_name is not None
+        }
+    except ValueError as error:
+        raise click.ClickException(
+            f"Invalid prefix_user format in {prompt_path}: {error}"
+        ) from error
+
+    supported = {"examples", "query", "passage"}
+    missing = supported - placeholders
+    unknown = placeholders - supported
+    if missing:
+        raise click.ClickException(
+            f"Prompt YAML in {prompt_path} is missing placeholders: "
+            + ", ".join(f"{{{name}}}" for name in sorted(missing))
+        )
+    if unknown:
+        raise click.ClickException(
+            f"Prompt YAML in {prompt_path} has unsupported placeholders: "
+            + ", ".join(f"{{{name}}}" for name in sorted(unknown))
+        )
+
+    return PromptDefinition(
+        name=slugify(prompt_path.stem),
+        system_message=system_message,
+        template=template.strip(),
     )
 
 
@@ -146,10 +221,9 @@ def read_batches(
 async def run_judgments(
     input_file: Path,
     output_file: Path,
-    prompt: str,
+    prompt: PromptDefinition,
     batch_size: int,
 ) -> tuple[int, list[JudgmentFailure]]:
-    prompt_template = load_prompt_template(prompt)
     config = load_minima_config()
     backend = OpenAIMinimaLlm(config)
     temporary_output = output_file.with_name(f".{output_file.name}.tmp")
@@ -166,22 +240,25 @@ async def run_judgments(
                         for _, record in batch
                     ],
                     "",
-                    prompt_template,
+                    prompt.template,
                 )
                 requests = []
                 for (line_number, _), rendered_prompt in zip(
                     batch, rendered_prompts, strict=True
                 ):
+                    messages = []
+                    if prompt.system_message:
+                        messages.append(
+                            {
+                                "role": "system",
+                                "content": prompt.system_message,
+                            }
+                        )
+                    messages.append({"role": "user", "content": rendered_prompt})
                     requests.append(
                         MinimaLlmRequest(
                             request_id=str(line_number),
-                            messages=[
-                                {
-                                    "role": "system",
-                                    "content": "You are a helpful assistant.",
-                                },
-                                {"role": "user", "content": rendered_prompt},
-                            ],
+                            messages=messages,
                             temperature=0.0,
                         )
                     )
@@ -213,7 +290,7 @@ async def run_judgments(
                         continue
 
                     output_record = dict(record)
-                    output_record["prompt"] = prompt
+                    output_record["prompt"] = prompt.name
                     output_record["model"] = config.model
                     output_record["judgment"] = result.text
                     output.write(json.dumps(output_record, ensure_ascii=False) + "\n")
@@ -237,8 +314,8 @@ async def run_judgments(
 @click.option(
     "--prompt",
     required=True,
-    type=click.Choice(sorted(UMBRELA_PROMPTS), case_sensitive=False),
-    help="Umbrela prompt template.",
+    type=str,
+    help="Built-in Umbrela prompt name or custom YAML file.",
 )
 @click.option(
     "--batch-size",
@@ -254,10 +331,11 @@ def main(input_file: Path, prompt: str, batch_size: int, overwrite: bool) -> Non
     os.environ["CACHE_DIR"] = str(
         default_cache_dir(input_file, os.environ["OPENAI_MODEL"])
     )
+    prompt_definition = load_prompt(prompt)
     output_file = default_output_path(
         input_file,
         os.environ["OPENAI_MODEL"],
-        prompt,
+        prompt_definition.name,
     )
     if output_file.exists() and not overwrite:
         raise click.ClickException(
@@ -266,7 +344,7 @@ def main(input_file: Path, prompt: str, batch_size: int, overwrite: bool) -> Non
 
     try:
         completed, failures = asyncio.run(
-            run_judgments(input_file, output_file, prompt, batch_size)
+            run_judgments(input_file, output_file, prompt_definition, batch_size)
         )
     except (OSError, ValueError, RuntimeError) as error:
         raise click.ClickException(str(error)) from error

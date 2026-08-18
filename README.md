@@ -36,6 +36,16 @@ export OPENAI_MODEL=openai/gpt-oss-20b
 ./run_llm_judgments.py data/judgment-batches/trec34/top-10-batch.json.gz --prompt bing
 ```
 
+Custom Umbrela-compatible YAML prompts can be passed as a path:
+
+```
+./run_llm_judgments.py data/judgment-batches/trec32/top-10-batch.json.gz --prompt prompts/example.yaml
+```
+
+Custom prompts must define `prefix_user` with `{examples}`, `{query}`, and
+`{passage}` placeholders. They may also define `system_message`; see
+`prompts/example.yaml`.
+
 The output is written beside the input and includes slugified model and prompt names
 in its filename. Do not set `CACHE_DIR`; the script derives it from the input file
 and model under a `.minima-cache` directory beside the input.
