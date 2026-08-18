@@ -21,3 +21,14 @@
 ./create_judgment_batches.py --pool data/pools/trec33/top-10-pool.json --dataset trec-tot/2024/test
 ./create_judgment_batches.py --pool data/pools/trec34/top-10-pool.json --dataset trec-tot/2025/test
 ```
+
+# Step 3: Run LLM Judgments
+
+Set `CACHE_DIR`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL`, then run:
+
+```
+./run_llm_judgments.py data/judgment-batches/trec32/top-10-batch.json.gz --prompt basic
+```
+
+The output is written beside the input and includes slugified model and prompt names
+in its filename.
