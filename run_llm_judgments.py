@@ -6,7 +6,7 @@ import json
 import os
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, TextIO
@@ -99,6 +99,14 @@ def load_prompt_template(prompt: str) -> str:
     )
 
 
+def load_minima_config() -> MinimaLlmConfig:
+    config = MinimaLlmConfig.from_env()
+    return replace(
+        config,
+        batch=replace(config.batch, max_failures=None),
+    )
+
+
 def open_input(path: Path) -> TextIO:
     if path.suffix == ".gz":
         return gzip.open(path, "rt", encoding="utf-8")
@@ -142,7 +150,7 @@ async def run_judgments(
     batch_size: int,
 ) -> tuple[int, list[JudgmentFailure]]:
     prompt_template = load_prompt_template(prompt)
-    config = MinimaLlmConfig.from_env()
+    config = load_minima_config()
     backend = OpenAIMinimaLlm(config)
     temporary_output = output_file.with_name(f".{output_file.name}.tmp")
     completed = 0

@@ -32,6 +32,8 @@ export OPENAI_BASE_URL=...
 export OPENAI_MODEL=openai/gpt-oss-20b
 
 ./run_llm_judgments.py data/judgment-batches/trec32/top-10-batch.json.gz --prompt bing
+./run_llm_judgments.py data/judgment-batches/trec33/top-10-batch.json.gz --prompt bing
+./run_llm_judgments.py data/judgment-batches/trec34/top-10-batch.json.gz --prompt bing
 ```
 
 The output is written beside the input and includes slugified model and prompt names
