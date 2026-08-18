@@ -27,6 +27,10 @@
 Set `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL`, then run:
 
 ```
+export OPENAI_API_KEY=...
+export OPENAI_BASE_URL=...
+export OPENAI_MODEL=openai/gpt-oss-20b
+
 ./run_llm_judgments.py data/judgment-batches/trec32/top-10-batch.json.gz --prompt bing
 ```
 

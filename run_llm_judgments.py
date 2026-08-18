@@ -6,6 +6,7 @@ import json
 import os
 import re
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, TextIO
@@ -28,6 +29,14 @@ REQUIRED_ENVIRONMENT = (
 UMBRELA_PROMPTS = {
     "bing": "prompts/qrel_fewshot_bing.txt",
 }
+
+
+@dataclass(frozen=True)
+class JudgmentFailure:
+    line_number: int
+    query_id: str
+    doc_id: str
+    reason: str
 
 
 def check_environment(environment: Mapping[str, str] = os.environ) -> None:
@@ -131,12 +140,13 @@ async def run_judgments(
     output_file: Path,
     prompt: str,
     batch_size: int,
-) -> int:
+) -> tuple[int, list[JudgmentFailure]]:
     prompt_template = load_prompt_template(prompt)
     config = MinimaLlmConfig.from_env()
     backend = OpenAIMinimaLlm(config)
     temporary_output = output_file.with_name(f".{output_file.name}.tmp")
     completed = 0
+    failures: list[JudgmentFailure] = []
 
     try:
         output_file.parent.mkdir(parents=True, exist_ok=True)
@@ -174,14 +184,25 @@ async def run_judgments(
                 for line_number, record in batch:
                     result = results_by_id.get(str(line_number))
                     if result is None:
-                        raise RuntimeError(
-                            f"minima-llm returned no result for input line {line_number}"
+                        failures.append(
+                            JudgmentFailure(
+                                line_number=line_number,
+                                query_id=str(record.get("query_id", "")),
+                                doc_id=str(record.get("doc_id", "")),
+                                reason="minima-llm returned no result",
+                            )
                         )
+                        continue
                     if isinstance(result, MinimaLlmFailure):
-                        raise RuntimeError(
-                            f"Judgment failed for input line {line_number}: "
-                            f"{result.error_type}: {result.message}"
+                        failures.append(
+                            JudgmentFailure(
+                                line_number=line_number,
+                                query_id=str(record.get("query_id", "")),
+                                doc_id=str(record.get("doc_id", "")),
+                                reason=f"{result.error_type}: {result.message}",
+                            )
                         )
+                        continue
 
                     output_record = dict(record)
                     output_record["prompt"] = prompt
@@ -192,7 +213,7 @@ async def run_judgments(
                 output.flush()
 
         temporary_output.replace(output_file)
-        return completed
+        return completed, failures
     except BaseException:
         temporary_output.unlink(missing_ok=True)
         raise
@@ -236,13 +257,22 @@ def main(input_file: Path, prompt: str, batch_size: int, overwrite: bool) -> Non
         )
 
     try:
-        completed = asyncio.run(
+        completed, failures = asyncio.run(
             run_judgments(input_file, output_file, prompt, batch_size)
         )
     except (OSError, ValueError, RuntimeError) as error:
         raise click.ClickException(str(error)) from error
 
     click.echo(f"Wrote {completed} judgments to {output_file}")
+    if failures:
+        click.echo(f"{len(failures)} judgments failed:", err=True)
+        for failure in failures:
+            click.echo(
+                f"  line {failure.line_number} "
+                f"(query_id={failure.query_id}, doc_id={failure.doc_id}): "
+                f"{failure.reason}",
+                err=True,
+            )
 
 
 if __name__ == "__main__":
