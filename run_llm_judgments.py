@@ -6,6 +6,7 @@ import json
 import os
 import re
 from collections.abc import Iterator, Mapping
+from importlib.resources import files
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -16,18 +17,25 @@ from minima_llm import (
     MinimaLlmRequest,
     OpenAIMinimaLlm,
 )
-from umbrela.prompts import get_prompt_template
+from umbrela.utils import common_utils
 
 
 REQUIRED_ENVIRONMENT = (
-    "CACHE_DIR",
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
     "OPENAI_MODEL",
 )
+UMBRELA_PROMPTS = {
+    "bing": "prompts/qrel_fewshot_bing.txt",
+}
 
 
 def check_environment(environment: Mapping[str, str] = os.environ) -> None:
+    if "CACHE_DIR" in environment:
+        raise click.ClickException(
+            "CACHE_DIR must not be set; it is derived from the input file and model."
+        )
+
     missing = [
         name for name in REQUIRED_ENVIRONMENT if not environment.get(name, "").strip()
     ]
@@ -57,6 +65,28 @@ def default_output_path(input_file: Path, model: str, prompt: str) -> Path:
 
     return input_file.with_name(
         f"{stem}-{slugify(model)}-{slugify(prompt)}{extension}"
+    )
+
+
+def default_cache_dir(input_file: Path, model: str) -> Path:
+    name = input_file.name
+    for suffix in (".jsonl.gz", ".json.gz", ".jsonl", ".json"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+
+    return (
+        input_file.parent / ".minima-cache" / f"{slugify(name)}-{slugify(model)}"
+    ).resolve()
+
+
+def load_prompt_template(prompt: str) -> str:
+    prompt_path = UMBRELA_PROMPTS[prompt]
+    return (
+        files("umbrela")
+        .joinpath(prompt_path)
+        .read_text(encoding="utf-8")
+        .strip()
     )
 
 
@@ -102,11 +132,7 @@ async def run_judgments(
     prompt: str,
     batch_size: int,
 ) -> int:
-    template = get_prompt_template(
-        prompt_file=None,
-        prompt_type=prompt,
-        few_shot_count=0,
-    )
+    prompt_template = load_prompt_template(prompt)
     config = MinimaLlmConfig.from_env()
     backend = OpenAIMinimaLlm(config)
     temporary_output = output_file.with_name(f".{output_file.name}.tmp")
@@ -116,27 +142,28 @@ async def run_judgments(
         output_file.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(temporary_output, "wt", encoding="utf-8") as output:
             for batch in read_batches(input_file, batch_size):
+                rendered_prompts = common_utils.generate_prompts(
+                    [
+                        (record["query"], record["text"])
+                        for _, record in batch
+                    ],
+                    "",
+                    prompt_template,
+                )
                 requests = []
-                for line_number, record in batch:
-                    messages = []
-                    if template.system_message:
-                        messages.append(
-                            {"role": "system", "content": template.system_message}
-                        )
-                    messages.append(
-                        {
-                            "role": "user",
-                            "content": template.render(
-                                examples="",
-                                query=record["query"],
-                                passage=record["text"],
-                            ),
-                        }
-                    )
+                for (line_number, _), rendered_prompt in zip(
+                    batch, rendered_prompts, strict=True
+                ):
                     requests.append(
                         MinimaLlmRequest(
                             request_id=str(line_number),
-                            messages=messages,
+                            messages=[
+                                {
+                                    "role": "system",
+                                    "content": "You are a helpful assistant.",
+                                },
+                                {"role": "user", "content": rendered_prompt},
+                            ],
                             temperature=0.0,
                         )
                     )
@@ -181,8 +208,8 @@ async def run_judgments(
 @click.option(
     "--prompt",
     required=True,
-    type=click.Choice(["basic", "bing"], case_sensitive=False),
-    help="Umbrela zero-shot prompt template.",
+    type=click.Choice(sorted(UMBRELA_PROMPTS), case_sensitive=False),
+    help="Umbrela prompt template.",
 )
 @click.option(
     "--batch-size",
@@ -195,6 +222,9 @@ async def run_judgments(
 def main(input_file: Path, prompt: str, batch_size: int, overwrite: bool) -> None:
     """Generate LLM judgments for every JSONL record in INPUT_FILE."""
     check_environment()
+    os.environ["CACHE_DIR"] = str(
+        default_cache_dir(input_file, os.environ["OPENAI_MODEL"])
+    )
     output_file = default_output_path(
         input_file,
         os.environ["OPENAI_MODEL"],
