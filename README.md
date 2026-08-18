@@ -17,5 +17,7 @@
 # Step 2: Create Judgment-Batches
 
 ```
+./create_judgment_batches.py --pool data/pools/trec32/top-10-pool.json --dataset trec-tot/2023
 ./create_judgment_batches.py --pool data/pools/trec33/top-10-pool.json --dataset trec-tot/2024/test
+./create_judgment_batches.py --pool data/pools/trec34/top-10-pool.json --dataset trec-tot/2025/test
 ```
