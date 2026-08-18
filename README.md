@@ -1,0 +1,21 @@
+
+
+# Step 1: Create Pools
+
+```
+./create_pool.py --runs 'data/unprocessed/trec-system-runs/results/trec32/tot/*' --output data/pools/trec32/
+./create_pool.py --runs 'data/unprocessed/trec-system-runs/results/trec32/tot/*' --output data/pools/trec32/ --k 50
+./create_pool.py --runs 'data/unprocessed/trec-system-runs/results/trec32/tot/*' --output data/pools/trec32/ --k 100
+./create_pool.py --runs 'data/unprocessed/trec-system-runs/results/trec33/tot/*' --output data/pools/trec33/
+./create_pool.py --runs 'data/unprocessed/trec-system-runs/results/trec33/tot/*' --output data/pools/trec33/ --k 50
+./create_pool.py --runs 'data/unprocessed/trec-system-runs/results/trec33/tot/*' --output data/pools/trec33/ --k 100
+./create_pool.py --runs 'data/unprocessed/trec-system-runs/results/trec34/tot/*' --output data/pools/trec34/
+./create_pool.py --runs 'data/unprocessed/trec-system-runs/results/trec34/tot/*' --output data/pools/trec34/ --k 50
+./create_pool.py --runs 'data/unprocessed/trec-system-runs/results/trec34/tot/*' --output data/pools/trec34/ --k 100
+```
+
+# Step 2: Create Judgment-Batches
+
+```
+./create_judgment_batches.py --pool data/pools/trec33/top-10-pool.json --dataset trec-tot/2024/test
+```
