@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+
+"""Compute leaderboard correlations for every TREC ToT year.
+
+TREC "Tip of the Tongue" (ToT) years map to this repository's directories as
+follows: trec32 = 2023, trec33 = 2024, trec34 = 2025. For each year, this
+script uses autojudge-evaluate's LeaderboardEvaluator to correlate every
+predicted leaderboard (i.e. every non-"original" qrels set evaluated by
+run-trec-eval) against the ground-truth leaderboard produced with the
+original TREC qrels for that year.
+
+Leaderboards are read from data/trec-evals/<qrels-name>/trecXX/ (one
+trec_eval-format .eval file per run, as produced by run-trec-eval).
+
+Results are written to data/leaderboard-correlations.jsonl, with one row per
+(year, qrels-name, truth-measure, eval-measure).
+"""
+
+import io
+import json
+from contextlib import redirect_stdout
+from dataclasses import dataclass
+from pathlib import Path
+
+import click
+from autojudge_evaluate.evaluation import CORRELATION_METHODS, LeaderboardEvaluator
+from tqdm import tqdm
+
+REPO_ROOT = Path(__file__).resolve().parent
+EVALS_ROOT = REPO_ROOT / "data" / "trec-evals"
+OUTPUT_FILE = REPO_ROOT / "data" / "leaderboard-correlations.jsonl"
+
+TRUTH_QRELS_NAME = "original"
+
+
+@dataclass(frozen=True)
+class CorrelationJob:
+    trec_name: str
+    qrels_name: str
+    truth_dir: Path
+    eval_dir: Path
+
+
+def generate_correlation_jobs() -> list[CorrelationJob]:
+    """Generate every (trec year, qrels set) leaderboard to correlate against truth."""
+    jobs: list[CorrelationJob] = []
+    for trec_name in ("trec32", "trec33", "trec34"):
+        truth_dir = EVALS_ROOT / TRUTH_QRELS_NAME / trec_name
+        if not truth_dir.is_dir():
+            click.echo(f"warning: no original leaderboard for {trec_name}, skipping", err=True)
+            continue
+
+        for qrels_dir in sorted(EVALS_ROOT.iterdir()):
+            if not qrels_dir.is_dir() or qrels_dir.name == TRUTH_QRELS_NAME:
+                continue
+            eval_dir = qrels_dir / trec_name
+            if not eval_dir.is_dir():
+                continue
+            jobs.append(CorrelationJob(trec_name, qrels_dir.name, truth_dir, eval_dir))
+
+    return jobs
+
+
+def run_correlation_job(job: CorrelationJob) -> list[dict]:
+    """Correlate one predicted leaderboard against its year's truth leaderboard."""
+    evaluator = LeaderboardEvaluator(
+        truth_leaderboard=job.truth_dir,
+        truth_format="trec_eval",
+        eval_format="trec_eval",
+        correlation_methods=CORRELATION_METHODS,
+        on_missing="warn",
+    )
+    with redirect_stdout(io.StringIO()):
+        correlations = evaluator.evaluate(job.eval_dir)
+
+    rows = []
+    for (truth_measure, eval_measure), values in correlations.items():
+        rows.append(
+            {
+                "year": job.trec_name,
+                "qrels": job.qrels_name,
+                "truth_measure": truth_measure,
+                "eval_measure": eval_measure,
+                **values,
+            }
+        )
+    return rows
+
+
+@click.command()
+def main() -> None:
+    jobs = generate_correlation_jobs()
+
+    rows: list[dict] = []
+    for job in tqdm(jobs, desc="Computing leaderboard correlations", unit="leaderboard"):
+        rows.extend(run_correlation_job(job))
+
+    OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with OUTPUT_FILE.open("w", encoding="utf-8") as output:
+        for row in rows:
+            output.write(json.dumps(row) + "\n")
+
+    click.echo(f"Wrote {len(rows)} correlation row(s) to {OUTPUT_FILE}")
+
+
+if __name__ == "__main__":
+    main()
