@@ -4,6 +4,7 @@ import asyncio
 import gzip
 import json
 import os
+import random
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
@@ -70,7 +71,12 @@ def slugify(value: str) -> str:
     return slug
 
 
-def default_output_path(input_file: Path, model: str, prompt: str) -> Path:
+def default_output_path(
+    input_file: Path,
+    model: str,
+    prompt: str,
+    dry_run: int | None = None,
+) -> Path:
     name = input_file.name
     for suffix in (".jsonl.gz", ".json.gz", ".jsonl", ".json"):
         if name.endswith(suffix):
@@ -81,8 +87,9 @@ def default_output_path(input_file: Path, model: str, prompt: str) -> Path:
         stem = input_file.stem
         extension = "".join(input_file.suffixes)
 
+    dry_run_suffix = f"-dry-run-{dry_run}" if dry_run is not None else ""
     return input_file.with_name(
-        f"{stem}-{slugify(model)}-{slugify(prompt)}{extension}"
+        f"{stem}-{slugify(model)}-{slugify(prompt)}{dry_run_suffix}{extension}"
     )
 
 
@@ -154,7 +161,8 @@ def load_prompt(prompt: str) -> PromptDefinition:
         ) from error
 
     supported = {"examples", "query", "passage"}
-    missing = supported - placeholders
+    required = {"query", "passage"}
+    missing = required - placeholders
     unknown = placeholders - supported
     if missing:
         raise click.ClickException(
@@ -188,16 +196,14 @@ def open_input(path: Path) -> TextIO:
     return path.open(encoding="utf-8")
 
 
-def read_batches(
-    input_file: Path, batch_size: int
-) -> Iterator[list[tuple[int, dict[str, Any]]]]:
-    batch: list[tuple[int, dict[str, Any]]] = []
+def read_records(input_file: Path) -> Iterator[tuple[int, dict[str, Any]]]:
     with open_input(input_file) as file:
         for line_number, line in enumerate(file, start=1):
             try:
                 record = json.loads(line)
                 query = record["query"]
-                passage = record["text"]
+                passage = record["text"][:4000]
+                record["text"] = passage
             except (json.JSONDecodeError, KeyError, TypeError) as error:
                 raise click.ClickException(
                     f"Invalid input record on line {line_number}: {error}"
@@ -209,10 +215,51 @@ def read_batches(
                     "query and text must be strings"
                 )
 
-            batch.append((line_number, record))
-            if len(batch) == batch_size:
-                yield batch
-                batch = []
+            yield line_number, record
+
+
+def sample_records(
+    records: Iterator[tuple[int, dict[str, Any]]],
+    sample_size: int,
+) -> list[tuple[int, dict[str, Any]]]:
+    random_generator = random.Random(0)
+    sample: list[tuple[int, dict[str, Any]]] = []
+    record_count = 0
+
+    for record_count, record in enumerate(records, start=1):
+        if record_count <= sample_size:
+            sample.append(record)
+            continue
+
+        replacement = random_generator.randrange(record_count)
+        if replacement < sample_size:
+            sample[replacement] = record
+
+    if record_count < sample_size:
+        raise click.ClickException(
+            f"Cannot sample {sample_size} records from an input containing "
+            f"{record_count} records."
+        )
+
+    return sorted(sample, key=lambda item: item[0])
+
+
+def read_batches(
+    input_file: Path,
+    batch_size: int,
+    sample_size: int | None = None,
+) -> Iterator[list[tuple[int, dict[str, Any]]]]:
+    records: Iterator[tuple[int, dict[str, Any]]]
+    records = read_records(input_file)
+    if sample_size is not None:
+        records = iter(sample_records(records, sample_size))
+
+    batch: list[tuple[int, dict[str, Any]]] = []
+    for record in records:
+        batch.append(record)
+        if len(batch) == batch_size:
+            yield batch
+            batch = []
 
     if batch:
         yield batch
@@ -223,6 +270,7 @@ async def run_judgments(
     output_file: Path,
     prompt: PromptDefinition,
     batch_size: int,
+    sample_size: int | None = None,
 ) -> tuple[int, list[JudgmentFailure]]:
     config = load_minima_config()
     backend = OpenAIMinimaLlm(config)
@@ -233,7 +281,7 @@ async def run_judgments(
     try:
         output_file.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(temporary_output, "wt", encoding="utf-8") as output:
-            for batch in read_batches(input_file, batch_size):
+            for batch in read_batches(input_file, batch_size, sample_size):
                 rendered_prompts = common_utils.generate_prompts(
                     [
                         (record["query"], record["text"])
@@ -324,8 +372,20 @@ async def run_judgments(
     show_default=True,
     help="Number of requests passed to minima-llm at a time.",
 )
+@click.option(
+    "--dry-run",
+    type=click.IntRange(min=1),
+    metavar="N",
+    help="Judge a deterministic random sample of N query-response pairs.",
+)
 @click.option("--overwrite", is_flag=True, help="Replace an existing output file.")
-def main(input_file: Path, prompt: str, batch_size: int, overwrite: bool) -> None:
+def main(
+    input_file: Path,
+    prompt: str,
+    batch_size: int,
+    dry_run: int | None,
+    overwrite: bool,
+) -> None:
     """Generate LLM judgments for every JSONL record in INPUT_FILE."""
     check_environment()
     os.environ["CACHE_DIR"] = str(
@@ -336,6 +396,7 @@ def main(input_file: Path, prompt: str, batch_size: int, overwrite: bool) -> Non
         input_file,
         os.environ["OPENAI_MODEL"],
         prompt_definition.name,
+        dry_run,
     )
     if output_file.exists() and not overwrite:
         raise click.ClickException(
@@ -344,7 +405,13 @@ def main(input_file: Path, prompt: str, batch_size: int, overwrite: bool) -> Non
 
     try:
         completed, failures = asyncio.run(
-            run_judgments(input_file, output_file, prompt_definition, batch_size)
+            run_judgments(
+                input_file,
+                output_file,
+                prompt_definition,
+                batch_size,
+                dry_run,
+            )
         )
     except (OSError, ValueError, RuntimeError) as error:
         raise click.ClickException(str(error)) from error
