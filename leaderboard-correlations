@@ -12,8 +12,9 @@ original TREC qrels for that year.
 Leaderboards are read from data/trec-evals/<qrels-name>/trecXX/ (one
 trec_eval-format .eval file per run, as produced by run-trec-eval).
 
-Results are written to data/leaderboard-correlations.jsonl, with one row per
-(year, qrels-name, truth-measure, eval-measure).
+Results are written to data/leaderboard-correlations.jsonl (one row per
+year/qrels-name/truth-measure/eval-measure), and a summary table is printed
+to stdout.
 """
 
 import io
@@ -23,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import click
+import pandas as pd
+from autojudge_evaluate.analysis.correlation_table import format_table
 from autojudge_evaluate.evaluation import CORRELATION_METHODS, LeaderboardEvaluator
 from tqdm import tqdm
 
@@ -75,6 +78,8 @@ def run_correlation_job(job: CorrelationJob) -> list[dict]:
 
     rows = []
     for (truth_measure, eval_measure), values in correlations.items():
+        if truth_measure != eval_measure:
+            continue
         rows.append(
             {
                 "year": job.trec_name,
@@ -88,7 +93,13 @@ def run_correlation_job(job: CorrelationJob) -> list[dict]:
 
 
 @click.command()
-def main() -> None:
+@click.option(
+    "--table-format",
+    default="github",
+    show_default=True,
+    help="Table format passed to autojudge-evaluate's format_table (e.g. github, latex, tsv, plain).",
+)
+def main(table_format: str) -> None:
     jobs = generate_correlation_jobs()
 
     rows: list[dict] = []
@@ -100,7 +111,20 @@ def main() -> None:
         for row in rows:
             output.write(json.dumps(row) + "\n")
 
-    click.echo(f"Wrote {len(rows)} correlation row(s) to {OUTPUT_FILE}")
+    df = pd.DataFrame(rows)
+    df = df.drop(columns=["eval_measure"]).rename(columns={"truth_measure": "measure"})
+    df = df.sort_values(["year", "qrels", "measure"]).reset_index(drop=True)
+    df = df.rename(
+        columns={
+            "year": "Year",
+            "qrels": "Judge",
+            "measure": "Measure",
+        }
+    )
+    metric_cols = [m for m in CORRELATION_METHODS if m in df.columns]
+    click.echo(format_table(df, fmt=table_format, metric_cols=metric_cols))
+
+    click.echo(f"Wrote {len(rows)} correlation row(s) to {OUTPUT_FILE}", err=True)
 
 
 if __name__ == "__main__":
