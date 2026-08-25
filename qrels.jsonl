@@ -1,0 +1,12 @@
+{
+  "original": {
+    "2023": "data/original-qrels/2023-qrels.txt",
+    "2024": "data/original-qrels/2024-qrels.txt",
+    "2025": "data/original-qrels/test-2025-qrel.txt"
+  },
+  "umbrela-bing": {
+    "2023": "data/judgment-batches/trec32/top-10-batch-openai-gpt-oss-20b-bing.qrels",
+    "2024": "data/judgment-batches/trec33/top-10-batch-openai-gpt-oss-20b-bing.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-openai-gpt-oss-20b-bing.qrels"
+  }
+}

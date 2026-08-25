@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+
+"""Run trec_eval for every run and every qrels file of every TREC ToT year.
+
+TREC "Tip of the Tongue" (ToT) years map to this repository's directories as
+follows: trec32 = 2023, trec33 = 2024, trec34 = 2025. For each year, this
+script first creates a cleaned, unzipped, deterministic copy of every run
+found under data/unprocessed/trec-system-runs/results/trecXX/ (deduplicating
+per-query documents and recomputing ranks) under data/runs-cleaned/trecXX/,
+then evaluates each cleaned run against every qrels set listed in
+qrels.jsonl for that year, invoking the trec_eval CLI.
+
+Results are written to data/trec-evals/<qrels-name>/trecXX/<run-name>.eval
+"""
+
+import gzip
+import json
+import shutil
+import subprocess
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+
+import click
+from tqdm import tqdm
+
+REPO_ROOT = Path(__file__).resolve().parent
+RUNS_ROOT = REPO_ROOT / "data" / "unprocessed" / "trec-system-runs" / "results"
+QRELS_INDEX_FILE = REPO_ROOT / "qrels.jsonl"
+OUTPUT_ROOT = REPO_ROOT / "data" / "trec-evals"
+CLEANED_RUNS_ROOT = REPO_ROOT / "data" / "runs-cleaned"
+
+YEAR_OF_TREC = {
+    "trec32": "2023",
+    "trec33": "2024",
+    "trec34": "2025",
+}
+
+# Note: trec_eval's per-cutoff measures (ndcg_cut, recall, ...) only keep the
+# cutoffs from the *last* -m flag for that measure, so cutoffs for the same
+# measure must be combined into a single comma-separated -m argument.
+MEASURES = ["recip_rank", "ndcg_cut.10,1000", "recall.1000"]
+
+
+def load_qrels_index() -> dict[str, dict[str, str]]:
+    """Load qrels.jsonl: {qrels-name: {year: path-to-qrels-file}}."""
+    with QRELS_INDEX_FILE.open(encoding="utf-8") as file:
+        return json.load(file)
+
+
+def qrels_files_for(trec_name: str, qrels_index: dict[str, dict[str, str]]) -> list[tuple[str, Path]]:
+    """Return (qrels-name, qrels-file) pairs available for a given trec year."""
+    year = YEAR_OF_TREC[trec_name]
+    pairs = []
+    for qrels_name, paths_by_year in qrels_index.items():
+        path = paths_by_year.get(year)
+        if path is not None:
+            pairs.append((qrels_name, REPO_ROOT / path))
+    return sorted(pairs)
+
+
+def run_files_for(trec_name: str) -> list[Path]:
+    trec_dir = RUNS_ROOT / trec_name
+    if not trec_dir.is_dir():
+        return []
+    return sorted(trec_dir.rglob("input.*.gz"))
+
+
+def run_output_name(run_file: Path) -> str:
+    name = run_file.name
+    if name.endswith(".gz"):
+        name = name[: -len(".gz")]
+    if name.startswith("input."):
+        name = name[len("input.") :]
+    return name
+
+
+@dataclass(frozen=True)
+class EvalJob:
+    trec_name: str
+    qrels_file: Path
+    run_file: Path
+    output_file: Path
+
+
+def clean_run_lines(raw_lines: list[str]) -> list[str]:
+    """Deduplicate and deterministically re-order the lines of a run file.
+
+    Some runs contain duplicate (query, document) pairs, which trec_eval
+    refuses to score. For each query, the first occurrence of a document is
+    kept (in the original relative order) and the rank column is
+    recomputed sequentially. Queries are sorted by their numeric id (falling
+    back to lexicographic order) so the cleaned file is deterministic
+    regardless of the order in the original run.
+    """
+    topics: "OrderedDict[str, list[tuple[str, str, str]]]" = OrderedDict()
+    for line in raw_lines:
+        line = line.strip()
+        if not line:
+            continue
+        fields = line.split()
+        if len(fields) < 6:
+            continue
+        qid, _q0, doc_id, _rank, score, run_id = fields[:6]
+        topics.setdefault(qid, []).append((doc_id, score, run_id))
+
+    def sort_key(qid: str) -> tuple[int, str]:
+        try:
+            return (0, f"{int(qid):020d}")
+        except ValueError:
+            return (1, qid)
+
+    cleaned_lines: list[str] = []
+    for qid in sorted(topics, key=sort_key):
+        seen_docs: set[str] = set()
+        rank = 0
+        for doc_id, score, run_id in topics[qid]:
+            if doc_id in seen_docs:
+                continue
+            seen_docs.add(doc_id)
+            rank += 1
+            cleaned_lines.append(f"{qid} Q0 {doc_id} {rank} {score} {run_id}")
+
+    return cleaned_lines
+
+
+def clean_run_file(run_file: Path, output_file: Path) -> None:
+    with gzip.open(run_file, "rt", encoding="utf-8") as source:
+        raw_lines = source.readlines()
+
+    cleaned_lines = clean_run_lines(raw_lines)
+
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    output_file.write_text("\n".join(cleaned_lines) + "\n", encoding="utf-8")
+
+
+def clean_run_output_path(trec_name: str, run_file: Path) -> Path:
+    return CLEANED_RUNS_ROOT / trec_name / f"{run_output_name(run_file)}.run"
+
+
+def prepare_cleaned_runs(trec_names: tuple[str, ...]) -> dict[tuple[str, str], Path]:
+    """Create cleaned, unzipped copies of every run, once per (trec, run).
+
+    Returns a mapping from (trec_name, run_name) to the cleaned run file.
+    """
+    to_clean: list[tuple[str, Path, Path]] = []
+    for trec_name in trec_names:
+        for run_file in run_files_for(trec_name):
+            cleaned_file = clean_run_output_path(trec_name, run_file)
+            to_clean.append((trec_name, run_file, cleaned_file))
+
+    cleaned_by_trec_and_name: dict[tuple[str, str], Path] = {}
+    for trec_name, run_file, cleaned_file in tqdm(to_clean, desc="Cleaning runs", unit="run"):
+        if not cleaned_file.is_file():
+            clean_run_file(run_file, cleaned_file)
+        cleaned_by_trec_and_name[(trec_name, run_output_name(run_file))] = cleaned_file
+
+    return cleaned_by_trec_and_name
+
+
+def generate_eval_jobs(
+    cleaned_runs: dict[tuple[str, str], Path], qrels_index: dict[str, dict[str, str]]
+) -> list[EvalJob]:
+    """Generate every (trec year, qrels set, run file) combination to evaluate."""
+    jobs: list[EvalJob] = []
+    for trec_name in ("trec32", "trec33", "trec34"):
+        qrels_files = qrels_files_for(trec_name, qrels_index)
+        run_names = sorted(
+            run_name for (t, run_name) in cleaned_runs if t == trec_name
+        )
+
+        if not qrels_files:
+            click.echo(f"warning: no qrels found for {trec_name}, skipping", err=True)
+            continue
+        if not run_names:
+            click.echo(f"warning: no runs found for {trec_name}, skipping", err=True)
+            continue
+
+        for qrels_name, qrels_file in qrels_files:
+            out_dir = OUTPUT_ROOT / qrels_name / trec_name
+
+            for run_name in run_names:
+                run_file = cleaned_runs[(trec_name, run_name)]
+                out_file = out_dir / f"{run_name}.eval"
+                jobs.append(EvalJob(trec_name, qrels_file, run_file, out_file))
+
+    return jobs
+
+
+def evaluate(trec_eval_bin: str, qrels_file: Path, run_file: Path, output_file: Path) -> bool:
+    """Invoke trec_eval, writing its stdout to output_file. Returns success."""
+    result = subprocess.run(
+        [trec_eval_bin, *(arg for measure in MEASURES for arg in ("-m", measure)),
+         str(qrels_file), str(run_file)],
+        capture_output=True,
+        text=True,
+    )
+
+    if result.returncode != 0:
+        tqdm.write(
+            f"warning: trec_eval failed for {run_file.name} against "
+            f"{qrels_file.name}: {result.stderr.strip()}"
+        )
+        return False
+
+    output_file.write_text(result.stdout, encoding="utf-8")
+    return True
+
+
+@click.command()
+@click.option(
+    "--trec-eval-bin",
+    default="trec_eval",
+    show_default=True,
+    help="Name or path of the trec_eval executable to invoke.",
+)
+def main(trec_eval_bin: str) -> None:
+    if shutil.which(trec_eval_bin) is None:
+        raise click.ClickException(f"trec_eval binary not found: {trec_eval_bin!r}")
+
+    trec_names = ("trec32", "trec33", "trec34")
+    qrels_index = load_qrels_index()
+    cleaned_runs = prepare_cleaned_runs(trec_names)
+    jobs = generate_eval_jobs(cleaned_runs, qrels_index)
+
+    failures = 0
+    successes = 0
+    for job in tqdm(jobs, desc="Running trec_eval", unit="run"):
+        job.output_file.parent.mkdir(parents=True, exist_ok=True)
+        if evaluate(trec_eval_bin, job.qrels_file, job.run_file, job.output_file):
+            successes += 1
+        else:
+            failures += 1
+
+    click.echo(f"Done. {successes} evaluation(s) written under {OUTPUT_ROOT}/, {failures} failed.")
+
+
+if __name__ == "__main__":
+    main()
