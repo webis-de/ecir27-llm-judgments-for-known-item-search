@@ -21,6 +21,6 @@ prefix_user: |
 
   Evaluate the passage against the query using the scale above.
   Return only a JSON object with this exact schema:
-  {"O": 0}
+  {{"O": 0}}
 
   Do not include markdown code fences (```), explanations, or additional text.

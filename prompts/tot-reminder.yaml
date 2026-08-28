@@ -28,6 +28,6 @@ prefix_user: |
 
   Evaluate the passage against the query and rubric.
   Return only a JSON object in this exact format:
-  {"O": 0}
+  {{"O": 0}}
 
   Do not include markdown code fences (```), explanations, or any other characters.
