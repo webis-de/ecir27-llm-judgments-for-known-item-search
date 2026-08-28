@@ -4,42 +4,30 @@ system_message: |
   the item they are seeking. Follow the scoring instructions precisely.
 
 prefix_user: |
-  A user cannot remember one specific item and has described everything they
-  recall about it.
+  A user cannot remember one specific item and has described what they recall.
+  Determine how useful the retrieved passage is for helping the user recognize or remember that target item.
 
-  User query:
+  Scoring Rubric:
+  - 3 (Exact target): The primary subject of the passage is the EXACT target item sought by the user. 
+    * Note: Passages about related museums, adaptations, sequels, organizations, locations, or creators are NOT score 3, even if they name the target. (Grade these as 2 if they strongly lead to the target).
+  - 2 (Strong reminder): The passage is about a different entity, but contains an explicit reference to the target or multiple distinctive clues that would directly lead the user to it.
+  - 1 (Weak reminder): The passage is about a different entity and contains an indirect similarity or association that might aid further search.
+  - 0 (Not useful): The similarity is generic, coincidental, or shares only broad metadata (e.g., same genre, medium, era, or general theme).
+
+  Evaluation Rules:
+  - Score 3 requires that the primary entity of the query matches the primary entity of the passage.
+  - Base the evaluation strictly on the explicit text provided. Do not assume unstated facts.
+
+  <user_query>
   {query}
+  </user_query>
 
-  Retrieved passage:
+  <retrieved_passage>
   {passage}
+  </retrieved_passage>
 
-  Judge how useful seeing the retrieved passage would be for helping the user
-  recognize or remember the particular item described in the query.
+  Evaluate the passage against the query and rubric.
+  Return only a JSON object in this exact format:
+  {"O": 0}
 
-  Use this relevance scale:
-
-  3 = Exact target. The passage describes the specific item sought by the
-      user and would allow the user to recognize it.
-
-  2 = Strong reminder. The passage is not clearly the exact target, but it
-      contains distinctive similarities, entities, relationships, or clues
-      that are very likely to lead the user toward the target.
-
-  1 = Weak reminder. The passage contains at least one concrete and meaningful
-      association that could help the user remember the target, but the
-      connection is indirect, incomplete, or uncertain.
-
-  0 = Not useful. The passage is unrelated, only broadly topical, or too
-      generic to help the user remember the particular target.
-
-  Do not award a positive score merely because the query and passage mention
-  the same broad genre, medium, time period, or topic. A positive score
-  requires a plausible connection that could assist recognition or recall.
-
-  Use only the information in the query and passage.
-
-  Return only a JSON object in the following format:
-  {{"O": 0}}
-
-  Replace 0 with the selected integer score. Do not include an explanation,
-  Markdown, or any additional text.
+  Do not include markdown code fences (```), explanations, or any other characters.
