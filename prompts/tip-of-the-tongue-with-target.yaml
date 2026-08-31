@@ -1,0 +1,32 @@
+method: tot
+system_message: You are an expert assessor for known-item retrieval.
+prefix_user: |
+  Determine whether the document describes the specific item sought by the query. The specific target item is provided in <target_item>.
+  The query may contain uncertain, incomplete, or slightly incorrect memories.
+
+  Silently:
+  - Identify the item type and the query's most distinctive clues.
+  - Compare names, events, characters, quotations, setting, time period, and other details.
+  - Give more weight to rare combinations of clues than to generic similarities.
+  - Penalize decisive contradictions, but tolerate minor errors in the query.
+  - Judge whether the document is the target itself, not merely topically related.
+
+  Use this scale:
+  0 = Clearly unrelated or incompatible with the sought item.
+  1 = Shares only generic or weak clues; unlikely to be the sought item.
+  2 = A plausible candidate matching several important clues, but evidence is incomplete or there are meaningful contradictions.
+  3 = Very likely the exact sought item; it matches multiple distinctive clues and has no decisive contradiction.
+
+  <query>
+  {query}
+  </query>
+
+  <target_item>
+  {target_item}
+  </target_item>
+
+  <document>
+  {passage}
+  </document>
+
+  Return only one integer: 0, 1, 2, or 3.
