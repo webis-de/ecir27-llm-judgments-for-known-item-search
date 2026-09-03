@@ -52,7 +52,7 @@ def extract_targets(
 @click.option(
     "--config-file",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    default=Path("qrels.json"),
+    default=Path("qrels.jsonl"),
     show_default=True,
     help="Path to the JSON mapping file containing qrels configurations.",
 )
