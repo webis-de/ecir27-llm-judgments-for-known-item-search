@@ -51,9 +51,9 @@ def resolve_targets_path(targets_file: Path | None, year: str | None) -> Path:
 @click.option(
     "--target-key",
     type=str,
-    default="target_text",
+    default="target_title",
     show_default=True,
-    help="Key to extract from the target entry ('target_text', 'target_doc_id', or 'all').",
+    help="Key to extract from the target entry ('target_title', 'target_text', 'target_doc_id', or 'all').",
 )
 @click.option(
     "--output-file",

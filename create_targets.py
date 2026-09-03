@@ -37,8 +37,11 @@ def extract_targets(
                     f"Document {doc_id} on line {line_number} not found in {dataset_name}"
                 )
 
+            title = getattr(target_doc, "title", "") or ""
+
             targets[query_id] = {
                 "target_doc_id": doc_id,
+                "target_title": title,
                 "target_text": target_doc.default_text(),
             }
 
