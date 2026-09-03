@@ -94,6 +94,7 @@ def main(
     click.echo(f"Loaded {len(targets_lookup)} target mappings.")
 
     target_out = output_file or src_batch
+    click.echo(f"Will write to {target_out}...")
     temp_out = target_out.with_name(f"{target_out.name}.tmp.gz")
     temp_out.parent.mkdir(parents=True, exist_ok=True)
 
