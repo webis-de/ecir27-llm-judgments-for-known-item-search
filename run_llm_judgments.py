@@ -290,10 +290,13 @@ async def run_judgments(
                     if prompt.requires_target_item and (
                         not isinstance(target_item, str) or not target_item.strip()
                     ):
-                        raise click.ClickException(
-                            f"Input record on line {line_number} must contain a "
-                            "non-empty target_item string for this prompt."
+                        click.secho(
+                            f"Warning: Input record on line {line_number} must contain a "
+                            "non-empty target_item string for this prompt. Skipping.",
+                            fg="yellow",
+                            err=True,
                         )
+                        continue
 
                     rendered_prompts.append(
                         prompt.template.format(
