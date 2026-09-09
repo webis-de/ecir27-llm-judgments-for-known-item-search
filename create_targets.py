@@ -182,9 +182,12 @@ def main(
     for query_id, doc_id in query_to_doc.items():
         doc_record = found_docs.get(doc_id)
         if not doc_record:
-            raise click.ClickException(
-                f"Document '{doc_id}' for query '{query_id}' not found in {source_desc}"
+            click.secho(
+                f"Warning: Document '{doc_id}' for query '{query_id}' not found in {source_desc}. Skipping.",
+                fg="yellow",
+                err=True,
             )
+            continue
 
         targets[query_id] = {
             "target_doc_id": doc_record.doc_id,
