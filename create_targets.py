@@ -1,20 +1,30 @@
+import gzip
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import click
 import ir_datasets
 
 
-def extract_targets(
-    qrels_path: Path,
-    dataset_name: str,
-) -> dict[str, dict[str, str]]:
-    dataset = ir_datasets.load(dataset_name)
-    docs_store = dataset.docs_store()
-    targets: dict[str, dict[str, str]] = {}
+@dataclass
+class DocumentRecord:
+    doc_id: str
+    title: str
+    text: str
 
-    with qrels_path.open("r", encoding="utf-8") as qrels_file:
-        for line_number, line in enumerate(qrels_file, start=1):
+
+def extract_title(text: str) -> str:
+    for delim in ("\t", "\xa0", "  "):
+        if delim in text:
+            return text.split(delim, 1)[0].strip()
+    return text.split("\n", 1)[0].strip()
+
+
+def parse_qrels(qrels_path: Path) -> dict[str, str]:
+    query_to_doc: dict[str, str] = {}
+    with qrels_path.open("r", encoding="utf-8") as file:
+        for line_number, line in enumerate(file, start=1):
             parts = line.split()
             if len(parts) != 4:
                 raise ValueError(
@@ -26,26 +36,58 @@ def extract_targets(
             if int(relevance) <= 0:
                 continue
 
-            if query_id in targets:
+            if query_id in query_to_doc:
                 raise ValueError(
                     f"Query {query_id} has more than one relevant document (line {line_number})"
                 )
 
-            target_doc = docs_store.get(doc_id)
-            if target_doc is None:
-                raise ValueError(
-                    f"Document {doc_id} on line {line_number} not found in {dataset_name}"
+            query_to_doc[query_id] = doc_id
+
+    return query_to_doc
+
+
+def fetch_docs_from_ir_datasets(
+    dataset_name: str, needed_ids: set[str]
+) -> dict[str, DocumentRecord]:
+    dataset = ir_datasets.load(dataset_name)
+    store = dataset.docs_store()
+    records: dict[str, DocumentRecord] = {}
+
+    for doc_id in needed_ids:
+        doc = store.get(doc_id)
+        if doc is None:
+            continue
+
+        text = doc.default_text()
+        title = getattr(doc, "title", None) or extract_title(text)
+        records[doc_id] = DocumentRecord(doc_id=doc_id, title=title, text=text)
+
+    return records
+
+
+def fetch_docs_from_json_gz(
+    docs_path: Path, needed_ids: set[str]
+) -> dict[str, DocumentRecord]:
+    records: dict[str, DocumentRecord] = {}
+
+    with gzip.open(docs_path, "rt", encoding="utf-8") as file:
+        for line in file:
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            doc_id = str(item.get("doc_id"))
+
+            if doc_id in needed_ids:
+                text = item.get("text", "")
+                title = item.get("title") or extract_title(text)
+                records[doc_id] = DocumentRecord(
+                    doc_id=doc_id, title=title, text=text
                 )
 
-            title = getattr(target_doc, "title", "") or ""
+                if len(records) == len(needed_ids):
+                    break
 
-            targets[query_id] = {
-                "target_doc_id": doc_id,
-                "target_title": title,
-                "target_text": target_doc.default_text(),
-            }
-
-    return targets
+    return records
 
 
 @click.command()
@@ -70,6 +112,12 @@ def extract_targets(
     help="Benchmark year to extract targets for.",
 )
 @click.option(
+    "--docs-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional path to local .json.gz docs. Bypasses ir_datasets if provided.",
+)
+@click.option(
     "--dataset-name",
     type=str,
     default=None,
@@ -87,48 +135,68 @@ def main(
     config_file: Path,
     source: str,
     year: str,
+    docs_file: Path | None,
     dataset_name: str | None,
     output_file: Path | None,
     overwrite: bool,
 ) -> None:
-    """Extract relevant target documents from qrels using ir_datasets."""
     try:
         config = json.loads(config_file.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as error:
-        raise click.ClickException(f"Failed to read config file {config_file}: {error}") from error
+        raise click.ClickException(
+            f"Failed to read config file {config_file}: {error}"
+        ) from error
 
-    if source not in config:
-        raise click.ClickException(
-            f"Source '{source}' not found in {config_file}. Available: {list(config.keys())}"
-        )
-    if year not in config[source]:
-        raise click.ClickException(
-            f"Year '{year}' not found for source '{source}'. Available: {list(config[source].keys())}"
-        )
+    if source not in config or year not in config[source]:
+        raise click.ClickException(f"Missing config for source='{source}', year='{year}'")
 
     qrels_path = Path(config[source][year])
     if not qrels_path.exists():
         raise click.ClickException(f"Qrels file does not exist: {qrels_path}")
 
-    resolved_dataset_name = dataset_name or f"trec-tot/{year}"
     resolved_output_file = output_file or Path(f"data/targets/{source}-{year}.json")
-
     if resolved_output_file.exists() and not overwrite:
         raise click.ClickException(
             f"Output file already exists: {resolved_output_file}. Use --overwrite to replace it."
         )
 
     try:
-        targets = extract_targets(qrels_path, resolved_dataset_name)
-    except (OSError, ValueError, RuntimeError) as error:
+        query_to_doc = parse_qrels(qrels_path)
+    except ValueError as error:
         raise click.ClickException(str(error)) from error
+
+    needed_doc_ids = set(query_to_doc.values())
+
+    try:
+        if docs_file:
+            found_docs = fetch_docs_from_json_gz(docs_file, needed_doc_ids)
+            source_desc = str(docs_file)
+        else:
+            resolved_dataset_name = dataset_name or f"trec-tot/{year}"
+            found_docs = fetch_docs_from_ir_datasets(resolved_dataset_name, needed_doc_ids)
+            source_desc = resolved_dataset_name
+    except Exception as error:
+        raise click.ClickException(f"Failed loading documents: {error}") from error
+
+    targets: dict[str, dict[str, str]] = {}
+    for query_id, doc_id in query_to_doc.items():
+        doc_record = found_docs.get(doc_id)
+        if not doc_record:
+            raise click.ClickException(
+                f"Document '{doc_id}' for query '{query_id}' not found in {source_desc}"
+            )
+
+        targets[query_id] = {
+            "target_doc_id": doc_record.doc_id,
+            "target_title": doc_record.title,
+            "target_text": doc_record.text,
+        }
 
     resolved_output_file.parent.mkdir(parents=True, exist_ok=True)
     resolved_output_file.write_text(
         json.dumps(targets, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-
     click.echo(f"Wrote {len(targets)} targets to {resolved_output_file}")
 
 
