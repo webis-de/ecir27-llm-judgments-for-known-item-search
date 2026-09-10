@@ -22,5 +22,7 @@ prefix_user: |
 
   Document:
   {passage}
-
-  Return only one integer: 0, 1, 2, or 3.
+  
+  Evaluate the passage against the query using the scale above.
+  Return only a JSON object in this exact format:
+  {{"O": 0}}
