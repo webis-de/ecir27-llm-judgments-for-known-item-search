@@ -47,6 +47,7 @@ class PromptDefinition:
     name: str
     system_message: str
     template: str
+    requires_target_item: bool = False
 
 
 def check_environment(environment: Mapping[str, str] = os.environ) -> None:
@@ -160,7 +161,7 @@ def load_prompt(prompt: str) -> PromptDefinition:
             f"Invalid prefix_user format in {prompt_path}: {error}"
         ) from error
 
-    supported = {"examples", "query", "passage"}
+    supported = {"examples", "query", "passage", "target_item"}
     required = {"query", "passage"}
     missing = required - placeholders
     unknown = placeholders - supported
@@ -179,6 +180,7 @@ def load_prompt(prompt: str) -> PromptDefinition:
         name=slugify(prompt_path.stem),
         system_message=system_message,
         template=template.strip(),
+        requires_target_item="target_item" in placeholders,
     )
 
 
@@ -282,14 +284,28 @@ async def run_judgments(
         output_file.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(temporary_output, "wt", encoding="utf-8") as output:
             for batch in read_batches(input_file, batch_size, sample_size):
-                rendered_prompts = common_utils.generate_prompts(
-                    [
-                        (record["query"], record["text"])
-                        for _, record in batch
-                    ],
-                    "",
-                    prompt.template,
-                )
+                rendered_prompts = []
+                for line_number, record in batch:
+                    target_item = record.get("target_item")
+                    if prompt.requires_target_item and (
+                        not isinstance(target_item, str) or not target_item.strip()
+                    ):
+                        click.secho(
+                            f"Warning: Input record on line {line_number} must contain a "
+                            "non-empty target_item string for this prompt. Skipping.",
+                            fg="yellow",
+                            err=True,
+                        )
+                        continue
+
+                    rendered_prompts.append(
+                        prompt.template.format(
+                            examples="",
+                            query=record["query"],
+                            passage=record["text"],
+                            target_item=target_item or "",
+                        )
+                    )
                 requests = []
                 for (line_number, _), rendered_prompt in zip(
                     batch, rendered_prompts, strict=True

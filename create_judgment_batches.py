@@ -43,7 +43,18 @@ def main(pool: Path, dataset: str) -> None:
                 continue
             for to_judge in parsed_pool[query]:
                 try:
-                    f.write(json.dumps({"query_id": str(query), "query": queries[str(query)], "doc_id": to_judge, "text": docs_store.get(to_judge).default_text()}) + "\n")
+                    f.write(
+                        json.dumps(
+                            {
+                                "query_id": str(query),
+                                "query": queries[str(query)],
+                                "target_item": targets[str(query)],
+                                "doc_id": to_judge,
+                                "text": docs_store.get(to_judge).default_text(),
+                            }
+                        )
+                        + "\n"
+                    )
                 except:
                     pass
 

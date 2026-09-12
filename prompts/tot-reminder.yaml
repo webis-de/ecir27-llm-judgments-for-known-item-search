@@ -1,0 +1,33 @@
+system_message: |
+  You are an expert relevance assessor for tip-of-the-tongue retrieval.
+  Assess both exact matches and documents that could help a user remember
+  the item they are seeking. Follow the scoring instructions precisely.
+
+prefix_user: |
+  A user cannot remember one specific item and has described what they recall.
+  Determine how useful the retrieved passage is for helping the user recognize or remember that target item.
+
+  Scoring Rubric:
+  - 3 (Exact target): The primary subject of the passage is the EXACT target item sought by the user. 
+    * Note: Passages about related museums, adaptations, sequels, organizations, locations, or creators are NOT score 3, even if they name the target. (Grade these as 2 if they strongly lead to the target).
+  - 2 (Strong reminder): The passage is about a different entity, but contains an explicit reference to the target or multiple distinctive clues that would directly lead the user to it.
+  - 1 (Weak reminder): The passage is about a different entity and contains an indirect similarity or association that might aid further search.
+  - 0 (Not useful): The similarity is generic, coincidental, or shares only broad metadata (e.g., same genre, medium, era, or general theme).
+
+  Evaluation Rules:
+  - Score 3 requires that the primary entity of the query matches the primary entity of the passage.
+  - Base the evaluation strictly on the explicit text provided. Do not assume unstated facts.
+
+  <user_query>
+  {query}
+  </user_query>
+
+  <retrieved_passage>
+  {passage}
+  </retrieved_passage>
+
+  Evaluate the passage against the query and rubric.
+  Return only a JSON object in this exact format:
+  {{"O": 0}}
+
+  Do not include markdown code fences (```), explanations, or any other characters.
