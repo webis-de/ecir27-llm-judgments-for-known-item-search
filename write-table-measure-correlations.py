@@ -12,12 +12,8 @@ for the rationale behind that measure selection), for every correlation
 coefficient in CORRELATIONS. Each table cell averages the correlation over
 the three TREC years.
 
-The table has one row per (correlation coefficient, judge) pair, with the
-correlation coefficient shown in the first column, mirroring
-write-table-ranking-correlations.py's style. Use --correlation (repeatable)
-to choose which correlation coefficient(s) to include and in which order. A
-\\midrule is printed between the row-groups of consecutive correlation
-coefficients.
+The table has one row per judge, for a single correlation coefficient (TauAP
+by default). Use --correlation to pick a different coefficient.
 
 This script performs no new evaluation beyond the measure-correlation
 computation itself; it reads the already-computed trec_eval leaderboards
@@ -60,7 +56,7 @@ MEASURE_PAIRS = [
 ]
 
 # Correlation fields available, mapped to the display name used in the
-# table's first column.
+# table's caption.
 CORRELATION_DISPLAY_NAMES = {
     "tauap_b": "TauAP",
     "kendall": "Kendall's Tau",
@@ -68,8 +64,8 @@ CORRELATION_DISPLAY_NAMES = {
     "pearson": "Pearson",
     "spearman": "Spearman",
 }
-# Correlation coefficients included in the table by default, in display order.
-DEFAULT_CORRELATIONS = ("tauap_b", "kendall")
+# Correlation coefficient shown in the table by default.
+DEFAULT_CORRELATION = "tauap_b"
 
 
 def header_label(measure: str) -> str:
@@ -95,14 +91,14 @@ def column_header(measure_a: str, measure_b: str) -> str:
 
 TABLE_TEMPLATE = r"""\begin{table}[t]
 \centering
-\caption{The correlation between the system rankings induced by different pairs of evaluation measures, for every judge, averaged over the three ToT corpora from TREC~32, TREC~33, and TREC~34.}
+\caption{The __CORRELATION__ correlation between the system rankings induced by different pairs of evaluation measures, for every judge, averaged over the three ToT corpora from TREC~32, TREC~33, and TREC~34.}
 \label{table-measure-correlations}
 \renewcommand{\tabcolsep}{3pt}
-\begin{tabular}{@{}ll__COLSPEC__@{}}
+\begin{tabular}{@{}l__COLSPEC__@{}}
 
 \toprule
 
-\textbf{Correlation} & \textbf{Judge} & __HEADER__ \\
+\textbf{Judge} & __HEADER__ \\
 
 \midrule
 
@@ -124,23 +120,21 @@ def judges_in(evals_root: Path) -> list[str]:
 
 
 def compute_measure_correlations(
-    eval_dir: Path, correlation_fields: list[str]
-) -> dict[str, dict[tuple[str, str], float]]:
-    """Compute {correlation_field: {(measure_a, measure_b): value}} for one track."""
+    eval_dir: Path, correlation_field: str
+) -> dict[tuple[str, str], float]:
+    """Compute {(measure_a, measure_b): value} for one track."""
     measure_fields = {field for field, _label in MEASURES}
     evaluator = LeaderboardEvaluator(
         truth_leaderboard=eval_dir,
         truth_format="trec_eval",
         eval_format="trec_eval",
-        correlation_methods=correlation_fields,
+        correlation_methods=[correlation_field],
         on_missing="warn",
     )
     with redirect_stdout(io.StringIO()):
         correlations = evaluator.evaluate(eval_dir)
 
-    results: dict[str, dict[tuple[str, str], float]] = {
-        field: {} for field in correlation_fields
-    }
+    results: dict[tuple[str, str], float] = {}
     for (truth_measure, eval_measure), values in correlations.items():
         if truth_measure not in measure_fields or eval_measure not in measure_fields:
             continue
@@ -149,35 +143,28 @@ def compute_measure_correlations(
             pair = (eval_measure, truth_measure)
         if pair not in MEASURE_PAIRS:
             continue
-        for correlation_field in correlation_fields:
-            results[correlation_field][pair] = values[correlation_field]
+        results[pair] = values[correlation_field]
 
     return results
 
 
 def collect_scores(
-    evals_root: Path, judge_names: list[str], correlation_fields: list[str]
-) -> dict[str, dict[str, dict[tuple[str, str], list[float]]]]:
-    """Collect scores[correlation_field][judge][measure_pair] = [values per track]."""
-    scores: dict[str, dict[str, dict[tuple[str, str], list[float]]]] = {
-        field: {} for field in correlation_fields
-    }
+    evals_root: Path, judge_names: list[str], correlation_field: str
+) -> dict[str, dict[tuple[str, str], list[float]]]:
+    """Collect scores[judge][measure_pair] = [values per track]."""
+    scores: dict[str, dict[tuple[str, str], list[float]]] = {}
 
     for judge_name in judge_names:
-        judge_scores: dict[str, dict[tuple[str, str], list[float]]] = {
-            field: {} for field in correlation_fields
-        }
+        judge_scores: dict[tuple[str, str], list[float]] = {}
         for trec_name in TREC_YEARS:
             eval_dir = evals_root / judge_name / trec_name
             if not eval_dir.is_dir():
                 raise click.ClickException(f"Missing eval directory: {eval_dir}")
-            track_results = compute_measure_correlations(eval_dir, correlation_fields)
-            for correlation_field in correlation_fields:
-                for pair, value in track_results[correlation_field].items():
-                    judge_scores[correlation_field].setdefault(pair, []).append(value)
+            track_results = compute_measure_correlations(eval_dir, correlation_field)
+            for pair, value in track_results.items():
+                judge_scores.setdefault(pair, []).append(value)
 
-        for correlation_field in correlation_fields:
-            scores[correlation_field][judge_name] = judge_scores[correlation_field]
+        scores[judge_name] = judge_scores
 
     return scores
 
@@ -199,12 +186,11 @@ def format_score(values: list[float] | None) -> str:
 
 
 def format_judge_row(
-    correlation_label: str,
     judge_name: str,
     judge_scores: dict[tuple[str, str], list[float]],
 ) -> str:
-    """Format one table row: correlation label, judge name, then the score columns."""
-    cells = [correlation_label, judge_display_name(judge_name)]
+    """Format one table row: judge name, then the score columns."""
+    cells = [judge_display_name(judge_name)]
     for pair in MEASURE_PAIRS:
         cells.append(format_score(judge_scores.get(pair)))
 
@@ -212,30 +198,20 @@ def format_judge_row(
 
 
 def render_table(
-    scores_by_correlation: dict[str, dict[str, dict[tuple[str, str], list[float]]]],
-    correlation_fields: list[str],
+    scores: dict[str, dict[tuple[str, str], list[float]]],
+    correlation_field: str,
 ) -> str:
-    """Render the table with one row-group per correlation field, in order,
-
-    separated by a \\midrule.
-    """
-    groups = []
-    for correlation_field in correlation_fields:
-        scores = scores_by_correlation[correlation_field]
-        correlation_label = CORRELATION_DISPLAY_NAMES[correlation_field]
-        group_rows = "\n\n".join(
-            format_judge_row(correlation_label, judge_name, scores[judge_name])
-            for judge_name in sorted(scores)
-        )
-        groups.append(group_rows)
-
-    rows = "\n\n\\midrule\n\n".join(groups)
+    """Render the table with one row per judge for the given correlation field."""
+    rows = "\n\n".join(
+        format_judge_row(judge_name, scores[judge_name]) for judge_name in sorted(scores)
+    )
     colspec = "c" * len(MEASURE_PAIRS)
     header = " & ".join(column_header(a, b) for a, b in MEASURE_PAIRS)
 
     table = TABLE_TEMPLATE.replace("__ROWS__", rows)
     table = table.replace("__COLSPEC__", colspec)
     table = table.replace("__HEADER__", header)
+    table = table.replace("__CORRELATION__", CORRELATION_DISPLAY_NAMES[correlation_field])
     return table
 
 
@@ -250,22 +226,20 @@ def render_table(
 )
 @click.option(
     "--correlation",
-    "correlation_fields",
-    multiple=True,
-    default=DEFAULT_CORRELATIONS,
+    "correlation_field",
+    default=DEFAULT_CORRELATION,
     show_default=True,
     type=click.Choice(sorted(CORRELATION_DISPLAY_NAMES), case_sensitive=False),
-    help="Which correlation coefficient(s) to include in the table, and in which "
-    "order (repeat to include several, e.g. --correlation tauap_b --correlation kendall).",
+    help="Which correlation coefficient to show in the table.",
 )
-def main(evals_root: Path, correlation_fields: tuple[str, ...]) -> None:
+def main(evals_root: Path, correlation_field: str) -> None:
     judge_names = judges_in(evals_root)
     if not judge_names:
         raise click.ClickException(f"No judge leaderboards found under {evals_root}.")
 
-    scores_by_correlation = collect_scores(evals_root, judge_names, list(correlation_fields))
+    scores = collect_scores(evals_root, judge_names, correlation_field)
 
-    table = render_table(scores_by_correlation, list(correlation_fields))
+    table = render_table(scores, correlation_field)
 
     click.echo(table)
 
