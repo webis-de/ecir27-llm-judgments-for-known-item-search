@@ -73,10 +73,14 @@ DEFAULT_CORRELATIONS = ("tauap_b", "kendall")
 
 
 def column_header(measure_a: str, measure_b: str) -> str:
-    """Build a short "A/B" column header from two measure field names."""
+    """Build a two-row "A / B" column header from two measure field names.
+
+    Uses \\shortstack (LaTeX core, no extra package needed) to stack the two
+    measure labels so the header doesn't become too wide.
+    """
     label_a = dict(MEASURES)[measure_a]
     label_b = dict(MEASURES)[measure_b]
-    return f"{label_a}/{label_b}"
+    return rf"\shortstack{{{label_a} \\ {label_b}}}"
 
 
 TABLE_TEMPLATE = r"""\begin{table}[t]
