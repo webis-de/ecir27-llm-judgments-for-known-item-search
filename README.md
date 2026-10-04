@@ -77,3 +77,74 @@ Output is written beside the input with a `.qrels` extension by default,
 containing lines of the form `<query_id> 0 <doc_id> <relevance>`. Use
 `--output` to choose a different path and `--overwrite` to replace an existing
 qrels file.
+
+# Step 5: Remove Known Items
+
+For TREC ToT, a query's "known item" is the document judged relevant
+(relevance > 0) for that query in the original TREC qrels for its year
+(`data/original-qrels/`, registered as `"original"` in `qrels.jsonl`). This
+step produces, for every TREC ToT year, versions of the runs and of every
+non-`"original"` qrels set registered in `qrels.jsonl` with each query's known
+item removed:
+
+```
+./remove_known_items.py
+```
+
+Runs are first cleaned the same way `run-trec-eval` cleans them
+(deduplicating per-query documents and recomputing ranks), then each query's
+known item is removed and ranks are recomputed again. Qrels files simply have
+the known item's line removed per query.
+
+Results are written to:
+
+* `data/known-item-removed/runs-cleaned/trecXX/<run-name>.run`
+* `data/known-item-removed/qrels/<qrels-name>/trecXX.qrels`
+
+# Step 6: Run trec_eval
+
+Register each qrels set you want evaluated in `qrels.jsonl` (mapping a qrels
+name to its path per TREC ToT year), then run `trec_eval` for every run of
+every year against every registered qrels set:
+
+```
+./run-trec-eval
+```
+
+TREC ToT years map to this repository's directories as trec32 = 2023,
+trec33 = 2024, trec34 = 2025. The script first creates a cleaned, unzipped,
+deterministic copy of every run found under
+`data/unprocessed/trec-system-runs/results/trecXX/` under
+`data/runs-cleaned/trecXX/`, then evaluates each cleaned run against every
+qrels file listed in `qrels.jsonl` for that year.
+
+Results are written to `data/trec-evals/<qrels-name>/trecXX/<run-name>.eval`.
+Use `--trec-eval-bin` to point at a non-default `trec_eval` executable.
+
+It also evaluates every known-item-removed run against every known-item-removed
+qrels set produced by Step 5 (i.e. every combination under
+`data/known-item-removed/runs-cleaned/trecXX/` and
+`data/known-item-removed/qrels/<qrels-name>/trecXX.qrels`), writing results to
+`data/trec-evals/known-item-removed/<qrels-name>/trecXX/<run-name>.eval`.
+
+# Step 7: Compute Leaderboard Correlations
+
+```
+./leaderboard-correlations
+```
+
+For each TREC ToT year, this correlates every predicted leaderboard (i.e.
+every non-`original` qrels set evaluated by `run-trec-eval`) against the
+ground-truth leaderboard produced with the `original` qrels for that year,
+using `autojudge-evaluate`'s `LeaderboardEvaluator`. It also reports
+intra-judge correlations between evaluation measures and the relevance label
+distribution per judge.
+
+It also correlates every known-item-removed leaderboard (produced by
+`run-trec-eval` from the runs and qrels sets under
+`data/known-item-removed/`) against the same `original`-qrels truth
+leaderboard, labeling these rows `known-item-removed/<qrels-name>`.
+
+Results are written to `data/leaderboard-correlations.jsonl` and a summary is
+printed to stdout. Use `--table-format` to choose the printed table format
+(e.g. `github`, `latex`, `tsv`, `plain`).

@@ -10,7 +10,14 @@ per-query documents and recomputing ranks) under data/runs-cleaned/trecXX/,
 then evaluates each cleaned run against every qrels set listed in
 qrels.jsonl for that year, invoking the trec_eval CLI.
 
+It also evaluates every known-item-removed run (produced by
+remove_known_items.py, under data/known-item-removed/runs-cleaned/trecXX/)
+against every known-item-removed qrels set (under
+data/known-item-removed/qrels/<qrels-name>/trecXX.qrels).
+
 Results are written to data/trec-evals/<qrels-name>/trecXX/<run-name>.eval
+and, for the known-item-removed combinations, to
+data/trec-evals/known-item-removed/<qrels-name>/trecXX/<run-name>.eval
 """
 
 import gzip
@@ -29,6 +36,10 @@ RUNS_ROOT = REPO_ROOT / "data" / "unprocessed" / "trec-system-runs" / "results"
 QRELS_INDEX_FILE = REPO_ROOT / "qrels.jsonl"
 OUTPUT_ROOT = REPO_ROOT / "data" / "trec-evals"
 CLEANED_RUNS_ROOT = REPO_ROOT / "data" / "runs-cleaned"
+KNOWN_ITEM_REMOVED_ROOT = REPO_ROOT / "data" / "known-item-removed"
+KNOWN_ITEM_REMOVED_RUNS_ROOT = KNOWN_ITEM_REMOVED_ROOT / "runs-cleaned"
+KNOWN_ITEM_REMOVED_QRELS_ROOT = KNOWN_ITEM_REMOVED_ROOT / "qrels"
+KNOWN_ITEM_REMOVED_OUTPUT_ROOT = OUTPUT_ROOT / "known-item-removed"
 
 YEAR_OF_TREC = {
     "trec32": "2023",
@@ -187,6 +198,47 @@ def generate_eval_jobs(
     return jobs
 
 
+def known_item_removed_run_files_for(trec_name: str) -> list[Path]:
+    runs_dir = KNOWN_ITEM_REMOVED_RUNS_ROOT / trec_name
+    if not runs_dir.is_dir():
+        return []
+    return sorted(runs_dir.glob("*.run"))
+
+
+def known_item_removed_qrels_files_for(trec_name: str) -> list[tuple[str, Path]]:
+    """Return (qrels-name, qrels-file) pairs available for a given trec year."""
+    if not KNOWN_ITEM_REMOVED_QRELS_ROOT.is_dir():
+        return []
+    pairs = []
+    for qrels_dir in sorted(KNOWN_ITEM_REMOVED_QRELS_ROOT.iterdir()):
+        qrels_file = qrels_dir / f"{trec_name}.qrels"
+        if qrels_dir.is_dir() and qrels_file.is_file():
+            pairs.append((qrels_dir.name, qrels_file))
+    return pairs
+
+
+def generate_known_item_removed_eval_jobs(trec_names: tuple[str, ...]) -> list[EvalJob]:
+    """Generate every (trec year, qrels set, run file) combination to evaluate
+    among the known-item-removed runs and qrels sets produced by
+    remove_known_items.py."""
+    jobs: list[EvalJob] = []
+    for trec_name in trec_names:
+        run_files = known_item_removed_run_files_for(trec_name)
+        qrels_files = known_item_removed_qrels_files_for(trec_name)
+
+        if not run_files or not qrels_files:
+            continue
+
+        for qrels_name, qrels_file in qrels_files:
+            out_dir = KNOWN_ITEM_REMOVED_OUTPUT_ROOT / qrels_name / trec_name
+
+            for run_file in run_files:
+                out_file = out_dir / f"{run_file.stem}.eval"
+                jobs.append(EvalJob(trec_name, qrels_file, run_file, out_file))
+
+    return jobs
+
+
 def evaluate(trec_eval_bin: str, qrels_file: Path, run_file: Path, output_file: Path) -> bool:
     """Invoke trec_eval, writing its stdout to output_file. Returns success."""
     result = subprocess.run(
@@ -222,6 +274,7 @@ def main(trec_eval_bin: str) -> None:
     qrels_index = load_qrels_index()
     cleaned_runs = prepare_cleaned_runs(trec_names)
     jobs = generate_eval_jobs(cleaned_runs, qrels_index)
+    jobs += generate_known_item_removed_eval_jobs(trec_names)
 
     failures = 0
     successes = 0

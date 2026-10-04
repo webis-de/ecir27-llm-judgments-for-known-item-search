@@ -12,6 +12,12 @@ original TREC qrels for that year.
 Leaderboards are read from data/trec-evals/<qrels-name>/trecXX/ (one
 trec_eval-format .eval file per run, as produced by run-trec-eval).
 
+It also correlates every known-item-removed leaderboard (read from
+data/trec-evals/known-item-removed/<qrels-name>/trecXX/, as produced by
+run-trec-eval for the runs and qrels sets that remove_known_items.py writes
+under data/known-item-removed/) against the same original-qrels truth
+leaderboard, labeling these rows "known-item-removed/<qrels-name>".
+
 Results are written to data/leaderboard-correlations.jsonl (one row per
 year/qrels-name/truth-measure/eval-measure), and a summary table is printed
 to stdout.
@@ -32,8 +38,85 @@ from tqdm import tqdm
 REPO_ROOT = Path(__file__).resolve().parent
 EVALS_ROOT = REPO_ROOT / "data" / "trec-evals"
 OUTPUT_FILE = REPO_ROOT / "data" / "leaderboard-correlations.jsonl"
+QRELS_INDEX_FILE = REPO_ROOT / "qrels.jsonl"
+KNOWN_ITEM_REMOVED_QRELS_ROOT = REPO_ROOT / "data" / "known-item-removed" / "qrels"
+YEAR_OF_TREC = {"trec32": "2023", "trec33": "2024", "trec34": "2025"}
 
 TRUTH_QRELS_NAME = "original"
+KNOWN_ITEM_REMOVED_NAME = "known-item-removed"
+
+
+def load_qrels_index() -> dict:
+    """Load the qrels-name -> year -> relative qrels file path index."""
+    with QRELS_INDEX_FILE.open(encoding="utf-8") as f:
+        return json.load(f)
+
+
+def relevance_label_distribution() -> pd.DataFrame:
+    """Compute the distribution of relevance labels per qrels set and year."""
+    qrels_index = load_qrels_index()
+    rows = []
+    for qrels_name, years in qrels_index.items():
+        for trec_name, year in YEAR_OF_TREC.items():
+            path = qrels_index.get(qrels_name, {}).get(year)
+            if path is None:
+                continue
+            qrels_path = REPO_ROOT / path
+            if not qrels_path.is_file():
+                continue
+
+            counts: dict[str, int] = {}
+            with qrels_path.open(encoding="utf-8") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) < 4:
+                        continue
+                    label = parts[3]
+                    counts[label] = counts.get(label, 0) + 1
+
+            total = sum(counts.values())
+            for label, count in sorted(counts.items()):
+                rows.append(
+                    {
+                        "Year": trec_name,
+                        "Judge": qrels_name,
+                        "Label": label,
+                        "Count": count,
+                        "Share": count / total if total else 0.0,
+                    }
+                )
+
+    if KNOWN_ITEM_REMOVED_QRELS_ROOT.is_dir():
+        for qrels_dir in sorted(KNOWN_ITEM_REMOVED_QRELS_ROOT.iterdir()):
+            if not qrels_dir.is_dir():
+                continue
+            for trec_name in YEAR_OF_TREC:
+                qrels_path = qrels_dir / f"{trec_name}.qrels"
+                if not qrels_path.is_file():
+                    continue
+
+                counts = {}
+                with qrels_path.open(encoding="utf-8") as f:
+                    for line in f:
+                        parts = line.split()
+                        if len(parts) < 4:
+                            continue
+                        label = parts[3]
+                        counts[label] = counts.get(label, 0) + 1
+
+                total = sum(counts.values())
+                for label, count in sorted(counts.items()):
+                    rows.append(
+                        {
+                            "Year": trec_name,
+                            "Judge": f"{KNOWN_ITEM_REMOVED_NAME}/{qrels_dir.name}",
+                            "Label": label,
+                            "Count": count,
+                            "Share": count / total if total else 0.0,
+                        }
+                    )
+
+    return pd.DataFrame(rows).sort_values(["Year", "Judge", "Label"]).reset_index(drop=True)
 
 
 @dataclass(frozen=True)
@@ -54,12 +137,25 @@ def generate_correlation_jobs() -> list[CorrelationJob]:
             continue
 
         for qrels_dir in sorted(EVALS_ROOT.iterdir()):
-            if not qrels_dir.is_dir() or qrels_dir.name == TRUTH_QRELS_NAME:
+            if not qrels_dir.is_dir() or qrels_dir.name in (TRUTH_QRELS_NAME, KNOWN_ITEM_REMOVED_NAME):
                 continue
             eval_dir = qrels_dir / trec_name
             if not eval_dir.is_dir():
                 continue
             jobs.append(CorrelationJob(trec_name, qrels_dir.name, truth_dir, eval_dir))
+
+        known_item_removed_root = EVALS_ROOT / KNOWN_ITEM_REMOVED_NAME
+        if not known_item_removed_root.is_dir():
+            continue
+        for qrels_dir in sorted(known_item_removed_root.iterdir()):
+            if not qrels_dir.is_dir():
+                continue
+            eval_dir = qrels_dir / trec_name
+            if not eval_dir.is_dir():
+                continue
+            jobs.append(
+                CorrelationJob(trec_name, f"{KNOWN_ITEM_REMOVED_NAME}/{qrels_dir.name}", truth_dir, eval_dir)
+            )
 
     return jobs
 
@@ -92,6 +188,60 @@ def run_correlation_job(job: CorrelationJob) -> list[dict]:
     return rows
 
 
+def generate_measure_correlation_jobs() -> list[CorrelationJob]:
+    """Generate jobs correlating a qrels variant's measures against themselves."""
+    jobs: list[CorrelationJob] = []
+    for trec_name in ("trec32", "trec33", "trec34"):
+        for qrels_dir in sorted(EVALS_ROOT.iterdir()):
+            if not qrels_dir.is_dir() or qrels_dir.name == KNOWN_ITEM_REMOVED_NAME:
+                continue
+            eval_dir = qrels_dir / trec_name
+            if not eval_dir.is_dir():
+                continue
+            jobs.append(CorrelationJob(trec_name, qrels_dir.name, eval_dir, eval_dir))
+
+        known_item_removed_root = EVALS_ROOT / KNOWN_ITEM_REMOVED_NAME
+        if not known_item_removed_root.is_dir():
+            continue
+        for qrels_dir in sorted(known_item_removed_root.iterdir()):
+            if not qrels_dir.is_dir():
+                continue
+            eval_dir = qrels_dir / trec_name
+            if not eval_dir.is_dir():
+                continue
+            jobs.append(
+                CorrelationJob(trec_name, f"{KNOWN_ITEM_REMOVED_NAME}/{qrels_dir.name}", eval_dir, eval_dir)
+            )
+
+    return jobs
+
+
+def run_measure_correlation_job(job: CorrelationJob) -> list[dict]:
+    """Correlate all measure pairs within a single qrels variant's leaderboard."""
+    evaluator = LeaderboardEvaluator(
+        truth_leaderboard=job.truth_dir,
+        truth_format="trec_eval",
+        eval_format="trec_eval",
+        correlation_methods=CORRELATION_METHODS,
+        on_missing="warn",
+    )
+    with redirect_stdout(io.StringIO()):
+        correlations = evaluator.evaluate(job.eval_dir)
+
+    rows = []
+    for (truth_measure, eval_measure), values in correlations.items():
+        rows.append(
+            {
+                "year": job.trec_name,
+                "qrels": job.qrels_name,
+                "truth_measure": truth_measure,
+                "eval_measure": eval_measure,
+                **values,
+            }
+        )
+    return rows
+
+
 @click.command()
 @click.option(
     "--table-format",
@@ -100,6 +250,19 @@ def run_correlation_job(job: CorrelationJob) -> list[dict]:
     help="Table format passed to autojudge-evaluate's format_table (e.g. github, latex, tsv, plain).",
 )
 def main(table_format: str) -> None:
+    label_dist = relevance_label_distribution()
+    click.echo("## Relevance label distribution per judge\n")
+    for qrels_name, group in label_dist.groupby("Judge", sort=True):
+        click.echo(f"### {qrels_name}\n")
+        click.echo(
+            format_table(
+                group.drop(columns=["Judge"]).reset_index(drop=True),
+                fmt=table_format,
+                metric_cols=["Count", "Share"],
+            )
+        )
+        click.echo()
+
     jobs = generate_correlation_jobs()
 
     rows: list[dict] = []
@@ -122,9 +285,34 @@ def main(table_format: str) -> None:
         }
     )
     metric_cols = [m for m in CORRELATION_METHODS if m in df.columns]
+    click.echo("## Leaderboard correlations vs. original qrels\n")
     click.echo(format_table(df, fmt=table_format, metric_cols=metric_cols))
 
     click.echo(f"Wrote {len(rows)} correlation row(s) to {OUTPUT_FILE}", err=True)
+
+    measure_jobs = generate_measure_correlation_jobs()
+    measure_rows: list[dict] = []
+    for job in tqdm(measure_jobs, desc="Computing intra-judge measure correlations", unit="leaderboard"):
+        measure_rows.extend(run_measure_correlation_job(job))
+
+    mdf = pd.DataFrame(measure_rows)
+    mdf = mdf.rename(
+        columns={
+            "year": "Year",
+            "truth_measure": "TruthMeasure",
+            "eval_measure": "EvalMeasure",
+        }
+    )
+    metric_cols = [m for m in CORRELATION_METHODS if m in mdf.columns]
+
+    click.echo("\n## Correlations between evaluation measures, within each judge\n")
+    for qrels_name, group in mdf.groupby("qrels", sort=True):
+        click.echo(f"### {qrels_name}\n")
+        group = group.drop(columns=["qrels"]).sort_values(["Year", "TruthMeasure", "EvalMeasure"]).reset_index(
+            drop=True
+        )
+        click.echo(format_table(group, fmt=table_format, metric_cols=metric_cols))
+        click.echo()
 
 
 if __name__ == "__main__":
