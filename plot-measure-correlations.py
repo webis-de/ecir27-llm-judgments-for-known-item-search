@@ -126,11 +126,31 @@ def render_plot(
 ) -> plt.Figure:
     """Render one correlation heatmap per track, side by side in a single figure."""
     sns.set_theme(style="white")
-    fig, axes = plt.subplots(1, len(matrices), figsize=(4 * len(matrices), 3.6))
-    if len(matrices) == 1:
-        axes = [axes]
+    n = len(matrices)
+    # Give the colorbar its own narrow gridspec column instead of letting
+    # seaborn carve it out of the last heatmap's slot, so all heatmaps stay
+    # the same (square) size and the heatmaps can sit right next to each
+    # other with (almost) no gap.
+    fig = plt.figure(figsize=(3.3 * n + 0.4, 4.1))
+    gridspec = fig.add_gridspec(
+        1,
+        n + 1,
+        width_ratios=[1] * n + [0.05],
+        wspace=0.003,
+        left=0.09,
+        right=0.93,
+        top=0.86,
+        bottom=0.28,
+    )
+    axes = [fig.add_subplot(gridspec[0, index]) for index in range(n)]
+    cbar_ax = fig.add_subplot(gridspec[0, n])
 
-    for ax, (track_label, matrix) in zip(axes, matrices.items()):
+    for index, (ax, (track_label, matrix)) in enumerate(zip(axes, matrices.items())):
+        # Only the leftmost heatmap needs y-axis (measure) labels, since the
+        # boxes sit right next to each other and the colorbar already serves
+        # as the shared legend for the other two.
+        is_first = index == 0
+        is_last = index == n - 1
         sns.heatmap(
             matrix.astype(float),
             ax=ax,
@@ -139,15 +159,17 @@ def render_plot(
             annot=True,
             fmt=".2f",
             cmap="viridis",
-            cbar=ax is axes[-1],
+            cbar=is_last,
+            cbar_ax=cbar_ax if is_last else None,
             square=True,
+            yticklabels=is_first,
         )
         ax.set_title(track_label)
         ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right")
-        ax.set_yticklabels(ax.get_yticklabels(), rotation=0)
+        if is_first:
+            ax.set_yticklabels(ax.get_yticklabels(), rotation=0)
 
     fig.suptitle(f"{correlation_name} correlation between evaluation measures ({judge_name})")
-    fig.tight_layout()
     return fig
 
 
