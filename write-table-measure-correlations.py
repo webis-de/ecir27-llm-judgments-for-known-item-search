@@ -72,14 +72,24 @@ CORRELATION_DISPLAY_NAMES = {
 DEFAULT_CORRELATIONS = ("tauap_b", "kendall")
 
 
+def header_label(measure: str) -> str:
+    """Display label for a measure in the table header, without the "@1000" cutoff.
+
+    Dropping the "@1000" suffix (but keeping e.g. "@10") shortens the column
+    headers; "@1000" is the only cutoff shared by multiple measures here, so
+    it carries little distinguishing information in this table.
+    """
+    return dict(MEASURES)[measure].replace("@1000", "")
+
+
 def column_header(measure_a: str, measure_b: str) -> str:
     """Build a two-row "A / B" column header from two measure field names.
 
     Uses \\shortstack (LaTeX core, no extra package needed) to stack the two
     measure labels so the header doesn't become too wide.
     """
-    label_a = dict(MEASURES)[measure_a]
-    label_b = dict(MEASURES)[measure_b]
+    label_a = header_label(measure_a)
+    label_b = header_label(measure_b)
     return rf"\shortstack{{{label_a} \\ {label_b}}}"
 
 
