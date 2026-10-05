@@ -33,11 +33,31 @@ DEFAULT_INPUT = REPO_ROOT / "data" / "leaderboard-correlations.jsonl"
 
 KNOWN_ITEM_REMOVED_PREFIX = "known-item-removed/"
 
+# Feature flags per qrels name, used to render the "Exact"/"Reminder"/"Target"
+# checkmark columns. Every one of these uses the guaranteed-target-item pool
+# ("-targets" qrels files); the plain-pool variants in EXCLUDED_JUDGES use
+# the same judge/prompt but without that pool guarantee and are omitted
+# from the tables. "bing" is a non-ToT baseline, so it has no exact/reminder/
+# target variant and all three flags are False.
+JUDGE_FEATURES = {
+    "umbrela-bing-targets": {"prompt": "bing", "exact": False, "reminder": False, "target": False},
+    "umbrela-tip-of-the-tongue-targets": {"prompt": "ToT", "exact": False, "reminder": False, "target": False},
+    "umbrela-tip-of-the-tongue-targets-with-target": {"prompt": "ToT", "exact": False, "reminder": False, "target": True},
+    "umbrela-tot-exact-item-targets": {"prompt": "ToT", "exact": True, "reminder": False, "target": False},
+    "umbrela-tot-exact-item-targets-with-target": {"prompt": "ToT", "exact": True, "reminder": False, "target": True},
+    "umbrela-tot-reminder-targets": {"prompt": "ToT", "exact": False, "reminder": True, "target": False},
+    "umbrela-tot-reminder-targets-with-target": {"prompt": "ToT", "exact": False, "reminder": True, "target": True},
+}
+
+# Checkmark/crossmark symbols used for a boolean feature flag.
+CHECKMARK = r"$\checkmark$"
+CROSSMARK = r"$\times$"
+
 # Correlation fields available in leaderboard-correlations.jsonl, mapped to
 # the display name used in the table's caption.
 CORRELATION_DISPLAY_NAMES = {
     "tauap_b": "TauAP",
-    "kendall": "Kendall's Tau",
+    "kendall": "Kendall's $\\tau$",
     "kendall@10": "Kendall's Tau@10",
     "pearson": "Pearson",
     "spearman": "Spearman",
@@ -53,23 +73,22 @@ TREC_YEARS = [("trec32", "32"), ("trec33", "33"), ("trec34", "34")]
 
 TABLE_TEMPLATE = r"""\begin{table}[t]
 \centering
-\caption{The correlation of the system rankings between the judges and the original qrels when we leave the known item of the original qrels in the runs and qrels (with known item) and when we remove it (without known item). We show the correlations for nDCG and Recall at~1000 and for the three ToT corpora from TREC~32, TREC~33, and TREC~34.}
+\caption{The correlation of the system rankings between the judges and the original qrels when we leave the known item of the original qrels in the runs and qrels (with known item) and when we remove it (without known item). Judges use a prompt (Pr.) have a focus on either rewarding the exact item (E) or items that help to recall (R) and might have access to the target known item (T). We show the correlations for nDCG and Recall at~1000 and for the three ToT corpora from TREC~32, TREC~33, and TREC~34.}
 \label{table-ranking-correlations}
 \renewcommand{\tabcolsep}{3pt}
-\begin{tabular}{@{}llcccccccccccc@{}}
+\begin{tabular}{@{}llllcccccccccccc@{}}
 
 \toprule
 
-\textbf{Correlation} & \textbf{Judge}
-& \multicolumn{6}{c}{\textbf{With Known Item}} & \multicolumn{6}{c}{\textbf{Without Known Item}} \\
+\textbf{Corr.} & \multicolumn{3}{c}{\textbf{Judge}} & \multicolumn{6}{c}{\textbf{With Known Item}} & \multicolumn{6}{c}{\textbf{Without Known Item}} \\
 
-\cmidrule(lr){3-8} \cmidrule(lr){9-14}
+\cmidrule(r){2-4} \cmidrule(lr){5-10} \cmidrule(lr){11-16}
 
-& & \multicolumn{3}{c}{nDCG} & \multicolumn{3}{c}{Recall} & \multicolumn{3}{c}{nDCG} & \multicolumn{3}{c}{Recall} \\
+& Pr. & F & T & \multicolumn{3}{c}{nDCG} & \multicolumn{3}{c}{Recall} & \multicolumn{3}{c}{nDCG} & \multicolumn{3}{c}{Recall} \\
 
-\cmidrule(lr){3-5} \cmidrule(lr){6-8} \cmidrule(lr){9-11} \cmidrule(l){12-14}
+\cmidrule(lr){5-7} \cmidrule(lr){8-10} \cmidrule(lr){11-13} \cmidrule(l){14-16}
 
-& & 32 & 33 & 34 & 32 & 33 & 34 & 32 & 33 & 34 & 32 & 33 & 34 \\
+& & & & 32 & 33 & 34 & 32 & 33 & 34 & 32 & 33 & 34 & 32 & 33 & 34 \\
 
 \midrule
 
@@ -93,13 +112,8 @@ def load_correlation_rows(input_file: Path) -> list[dict]:
 
 
 def judge_display_name(judge_name: str) -> str:
-    """Derive a human-readable display name from a qrels/judge name.
-
-    Judge names are expected to follow the "<judge>-<prompt>" convention used
-    in qrels.jsonl (e.g. "umbrela-bing"); the part before the first hyphen
-    identifies the judging method and is used as the display name.
-    """
-    return judge_name.split("-")[0].capitalize()
+    """Return the prompt label ("bing" or "ToT") for a qrels/judge name."""
+    return JUDGE_FEATURES[judge_name]["prompt"]
 
 
 def collect_scores(
@@ -127,6 +141,8 @@ def collect_scores(
             if with_known_item
             else qrels_name[len(KNOWN_ITEM_REMOVED_PREFIX):]
         )
+        if judge_name not in JUDGE_FEATURES:
+            continue
 
         judge_scores = scores.setdefault(judge_name, {True: {}, False: {}})
         measure_scores = judge_scores[with_known_item].setdefault(measure, {})
@@ -135,24 +151,74 @@ def collect_scores(
     return scores
 
 
-def format_score(value: float | None) -> str:
+def format_score(value: float | None, is_max: bool = False) -> str:
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return "--"
-    return f"{value:.2f}"
+    text = f"{value:.2f}"
+    if text.startswith("0."):
+        text = text[1:]
+    elif text.startswith("-0."):
+        text = "-" + text[2:]
+    if is_max:
+        text = rf"\textbf{{{text}}}"
+    return text
+
+
+def compute_column_maxima(
+    scores: dict[str, dict[bool, dict[str, dict[str, float]]]],
+) -> dict[tuple[bool, str, str], float]:
+    """Compute the highest value per (with_known_item, measure, trec_name) column, across judges."""
+    maxima: dict[tuple[bool, str, str], float] = {}
+    for judge_scores in scores.values():
+        for with_known_item in (True, False):
+            for measure, _label in MEASURES:
+                measure_scores = judge_scores.get(with_known_item, {}).get(measure, {})
+                for trec_name, value in measure_scores.items():
+                    if value is None or (isinstance(value, float) and math.isnan(value)):
+                        continue
+                    key = (with_known_item, measure, trec_name)
+                    if key not in maxima or value > maxima[key]:
+                        maxima[key] = value
+    return maxima
 
 
 def format_judge_row(
     correlation_label: str,
     judge_name: str,
     judge_scores: dict[bool, dict[str, dict[str, float]]],
+    column_maxima: dict[tuple[bool, str, str], float],
 ) -> str:
-    """Format one table row: correlation label, judge name, then the score columns."""
-    cells = [correlation_label, judge_display_name(judge_name)]
+    """Format one table row: correlation label, judge name, then the score columns.
+
+    The highest value per column (across judges, within this row-group) is
+    printed in bold.
+    """
+    features = JUDGE_FEATURES[judge_name]
+    if features["exact"]:
+        focus = "E"
+    elif features["reminder"]:
+        focus = "R"
+    else:
+        focus = ""
+    cells = [
+        correlation_label,
+        judge_display_name(judge_name),
+        focus,
+        CHECKMARK if features["target"] else CROSSMARK,
+    ]
     for with_known_item in (True, False):
         for measure, _label in MEASURES:
             measure_scores = judge_scores.get(with_known_item, {}).get(measure, {})
             for trec_name, _year in TREC_YEARS:
-                cells.append(format_score(measure_scores.get(trec_name)))
+                value = measure_scores.get(trec_name)
+                max_value = column_maxima.get((with_known_item, measure, trec_name))
+                is_max = (
+                    value is not None
+                    and not (isinstance(value, float) and math.isnan(value))
+                    and max_value is not None
+                    and math.isclose(value, max_value, rel_tol=1e-9, abs_tol=1e-9)
+                )
+                cells.append(format_score(value, is_max))
 
     return " & ".join(cells) + r" \\"
 
@@ -171,8 +237,9 @@ def render_table(
     for correlation_field in correlation_fields:
         scores = scores_by_correlation[correlation_field]
         correlation_label = CORRELATION_DISPLAY_NAMES[correlation_field]
+        column_maxima = compute_column_maxima(scores)
         group_rows = "\n\n".join(
-            format_judge_row(correlation_label, judge_name, scores[judge_name])
+            format_judge_row(correlation_label, judge_name, scores[judge_name], column_maxima)
             for judge_name in sorted(scores)
         )
         groups.append(group_rows)

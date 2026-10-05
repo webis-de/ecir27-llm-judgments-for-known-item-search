@@ -8,5 +8,55 @@
     "2023": "data/judgment-batches/trec32/top-10-batch-openai-gpt-oss-20b-bing.qrels",
     "2024": "data/judgment-batches/trec33/top-10-batch-openai-gpt-oss-20b-bing.qrels",
     "2025": "data/judgment-batches/trec34/top-10-batch-openai-gpt-oss-20b-bing.qrels"
+  },
+  "umbrela-tip-of-the-tongue": {
+    "2023": "data/judgment-batches/trec32/top-10-batch-openai-gpt-oss-20b-tip-of-the-tongue.qrels",
+    "2024": "data/judgment-batches/trec33/top-10-batch-openai-gpt-oss-20b-tip-of-the-tongue.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-openai-gpt-oss-20b-tip-of-the-tongue.qrels"
+  },
+  "umbrela-bing-targets": {
+    "2023": "data/judgment-batches/trec32/top-10-batch-with-targets-openai-gpt-oss-20b-bing.qrels",
+    "2024": "data/judgment-batches/trec33/top-10-batch-with-targets-openai-gpt-oss-20b-bing.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-with-targets-openai-gpt-oss-20b-bing.qrels"
+  },
+  "umbrela-tip-of-the-tongue-targets-with-target": {
+    "2023": "data/judgment-batches/trec32/top-10-batch-with-targets-openai-gpt-oss-20b-tip-of-the-tongue-with-target.qrels",
+    "2024": "data/judgment-batches/trec33/top-10-batch-with-targets-openai-gpt-oss-20b-tip-of-the-tongue-with-target.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-with-targets-openai-gpt-oss-20b-tip-of-the-tongue-with-target.qrels"
+  },
+  "umbrela-tip-of-the-tongue-targets": {
+    "2023": "data/judgment-batches/trec32/top-10-batch-with-targets-openai-gpt-oss-20b-tip-of-the-tongue.qrels",
+    "2024": "data/judgment-batches/trec33/top-10-batch-with-targets-openai-gpt-oss-20b-tip-of-the-tongue.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-with-targets-openai-gpt-oss-20b-tip-of-the-tongue.qrels"
+  },
+  "umbrela-tot-exact-item-targets-with-target": {
+    "2023": "data/judgment-batches/trec32/top-10-batch-with-targets-openai-gpt-oss-20b-tot-exact-item-with-target.qrels",
+    "2024": "data/judgment-batches/trec33/top-10-batch-with-targets-openai-gpt-oss-20b-tot-exact-item-with-target.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-with-targets-openai-gpt-oss-20b-tot-exact-item-with-target.qrels"
+  },
+  "umbrela-tot-exact-item-targets": {
+    "2023": "data/judgment-batches/trec32/top-10-batch-with-targets-openai-gpt-oss-20b-tot-exact-item.qrels",
+    "2024": "data/judgment-batches/trec33/top-10-batch-with-targets-openai-gpt-oss-20b-tot-exact-item.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-with-targets-openai-gpt-oss-20b-tot-exact-item.qrels"
+  },
+  "umbrela-tot-reminder-targets-with-target": {
+    "2023": "data/judgment-batches/trec32/top-10-batch-with-targets-openai-gpt-oss-20b-tot-reminder-with-target.qrels",
+    "2024": "data/judgment-batches/trec33/top-10-batch-with-targets-openai-gpt-oss-20b-tot-reminder-with-target.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-with-targets-openai-gpt-oss-20b-tot-reminder-with-target.qrels"
+  },
+  "umbrela-tot-reminder-targets": {
+    "2023": "data/judgment-batches/trec32/top-10-batch-with-targets-openai-gpt-oss-20b-tot-reminder.qrels",
+    "2024": "data/judgment-batches/trec33/top-10-batch-with-targets-openai-gpt-oss-20b-tot-reminder.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-with-targets-openai-gpt-oss-20b-tot-reminder.qrels"
+  },
+  "umbrela-tot-exact-item": {
+    "2024": "data/judgment-batches/trec33/top-10-batch-openai-gpt-oss-20b-tot-exact-item.qrels",
+    "2023": "data/judgment-batches/trec32/top-10-batch-openai-gpt-oss-20b-tot-exact-item.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-openai-gpt-oss-20b-tot-exact-item.qrels"
+  },
+  "umbrela-tot-reminder": {
+    "2024": "data/judgment-batches/trec33/top-10-batch-openai-gpt-oss-20b-tot-reminder.qrels",
+    "2023": "data/judgment-batches/trec32/top-10-batch-openai-gpt-oss-20b-tot-reminder.qrels",
+    "2025": "data/judgment-batches/trec34/top-10-batch-openai-gpt-oss-20b-tot-reminder.qrels"
   }
 }

@@ -21,6 +21,7 @@ from data/trec-evals/ and prints the LaTeX table to stdout.
 """
 
 import io
+import math
 import statistics
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -34,6 +35,31 @@ DEFAULT_EVALS_ROOT = REPO_ROOT / "data" / "trec-evals"
 # Subdirectories of data/trec-evals/ that are not themselves a judge's
 # leaderboard (known-item-removed instead nests one subdirectory per judge).
 NON_JUDGE_DIRS = {"known-item-removed"}
+
+# Human-readable display names for the qrels names registered in
+# qrels.jsonl. Every one of these uses the guaranteed-target-item pool
+# ("-targets" qrels files); the plain-pool variants in EXCLUDED_JUDGES use
+# the same judge/prompt but without that pool guarantee and are omitted
+# from the tables.
+JUDGE_DISPLAY_NAMES = {
+    "umbrela-bing-targets": "bing",
+    "umbrela-tip-of-the-tongue-targets": "ToT",
+    "umbrela-tip-of-the-tongue-targets-with-target": "ToT+target",
+    "umbrela-tot-exact-item-targets": "ToT-exact",
+    "umbrela-tot-exact-item-targets-with-target": "ToT-exact+target",
+    "umbrela-tot-reminder-targets": "ToT-reminder",
+    "umbrela-tot-reminder-targets-with-target": "ToT-reminder+target",
+}
+
+# Plain-pool qrels names (no guaranteed known item in the pool) omitted from
+# the tables; only their "-targets" counterparts (see JUDGE_DISPLAY_NAMES)
+# are shown.
+EXCLUDED_JUDGES = {
+    "umbrela-bing",
+    "umbrela-tip-of-the-tongue",
+    "umbrela-tot-exact-item",
+    "umbrela-tot-reminder",
+}
 
 # (TREC ToT directory name, short year label; unused in the table itself, but
 # kept for parity with write-table-ranking-correlations.py's structure)
@@ -115,7 +141,9 @@ def judges_in(evals_root: Path) -> list[str]:
     return sorted(
         path.name
         for path in evals_root.iterdir()
-        if path.is_dir() and path.name not in NON_JUDGE_DIRS
+        if path.is_dir()
+        and path.name not in NON_JUDGE_DIRS
+        and path.name not in EXCLUDED_JUDGES
     )
 
 
@@ -170,29 +198,53 @@ def collect_scores(
 
 
 def judge_display_name(judge_name: str) -> str:
-    """Derive a human-readable display name from a qrels/judge name.
-
-    Judge names are expected to follow the "<judge>-<prompt>" convention used
-    in qrels.jsonl (e.g. "umbrela-bing"); the part before the first hyphen
-    identifies the judging method and is used as the display name.
-    """
-    return judge_name.split("-")[0].capitalize()
+    """Map a qrels/judge name (as registered in qrels.jsonl) to a display name."""
+    return JUDGE_DISPLAY_NAMES.get(judge_name, judge_name.capitalize())
 
 
-def format_score(values: list[float] | None) -> str:
+def format_score(values: list[float] | None, is_max: bool = False) -> str:
     if not values:
         return "--"
-    return f"{statistics.mean(values):.2f}"
+    text = f"{statistics.mean(values):.2f}"
+    if is_max:
+        text = rf"\textbf{{{text}}}"
+    return text
+
+
+def compute_column_maxima(
+    scores: dict[str, dict[tuple[str, str], list[float]]],
+) -> dict[tuple[str, str], float]:
+    """Compute the highest mean value per measure pair column, across judges."""
+    maxima: dict[tuple[str, str], float] = {}
+    for judge_scores in scores.values():
+        for pair in MEASURE_PAIRS:
+            values = judge_scores.get(pair)
+            if not values:
+                continue
+            mean_value = statistics.mean(values)
+            if pair not in maxima or mean_value > maxima[pair]:
+                maxima[pair] = mean_value
+    return maxima
 
 
 def format_judge_row(
     judge_name: str,
     judge_scores: dict[tuple[str, str], list[float]],
+    column_maxima: dict[tuple[str, str], float],
 ) -> str:
-    """Format one table row: judge name, then the score columns."""
+    """Format one table row: judge name, then the score columns.
+
+    The highest value per column (across judges) is printed in bold.
+    """
     cells = [judge_display_name(judge_name)]
     for pair in MEASURE_PAIRS:
-        cells.append(format_score(judge_scores.get(pair)))
+        values = judge_scores.get(pair)
+        is_max = (
+            bool(values)
+            and pair in column_maxima
+            and math.isclose(statistics.mean(values), column_maxima[pair], rel_tol=1e-9, abs_tol=1e-9)
+        )
+        cells.append(format_score(values, is_max))
 
     return " & ".join(cells) + r" \\"
 
@@ -202,8 +254,10 @@ def render_table(
     correlation_field: str,
 ) -> str:
     """Render the table with one row per judge for the given correlation field."""
+    column_maxima = compute_column_maxima(scores)
     rows = "\n\n".join(
-        format_judge_row(judge_name, scores[judge_name]) for judge_name in sorted(scores)
+        format_judge_row(judge_name, scores[judge_name], column_maxima)
+        for judge_name in sorted(scores)
     )
     colspec = "c" * len(MEASURE_PAIRS)
     header = " & ".join(column_header(a, b) for a, b in MEASURE_PAIRS)

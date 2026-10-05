@@ -4,10 +4,12 @@ import gzip
 import json
 from collections import Counter
 from dataclasses import dataclass
+from glob import glob
 from pathlib import Path
 from typing import Any, Iterator, TextIO
 
 import click
+from tqdm import tqdm
 from umbrela.utils.common_utils import parse_fewshot_response
 
 
@@ -98,49 +100,93 @@ def default_output_path(input_file: Path) -> Path:
     return input_file.with_name(f"{stem}.qrels")
 
 
+def resolve_input_files(patterns: tuple[str, ...]) -> list[Path]:
+    """Expand each pattern (a literal path or a glob, e.g. with `**`) to files.
+
+    Preserves first-seen order and de-duplicates files matched by more than
+    one pattern.
+    """
+    seen: set[Path] = set()
+    files: list[Path] = []
+    for pattern in patterns:
+        matches = sorted(Path(match) for match in glob(pattern, recursive=True))
+        if not matches:
+            literal = Path(pattern)
+            if literal.is_file():
+                matches = [literal]
+        if not matches:
+            raise click.ClickException(f"No files matched: {pattern}")
+
+        for match in matches:
+            if not match.is_file():
+                continue
+            if match not in seen:
+                seen.add(match)
+                files.append(match)
+
+    return files
+
+
 @click.command()
-@click.argument(
-    "input_file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
-)
+@click.argument("input_patterns", nargs=-1, required=True)
 @click.option(
     "--output",
     "output_file",
     type=click.Path(dir_okay=False, path_type=Path),
-    help="Path to write the qrels file to. Defaults to INPUT_FILE with a "
-    ".qrels extension.",
+    help="Path to write the qrels file to. Defaults to each input file with "
+    "a .qrels extension. Only valid when a single input file is matched.",
 )
 @click.option("--overwrite", is_flag=True, help="Replace an existing output file.")
-def main(input_file: Path, output_file: Path | None, overwrite: bool) -> None:
-    """Generate a TREC-style qrels file from the judgments in INPUT_FILE.
+def main(
+    input_patterns: tuple[str, ...], output_file: Path | None, overwrite: bool
+) -> None:
+    """Generate TREC-style qrels files from the judgments in INPUT_PATTERNS.
 
-    INPUT_FILE must contain the JSONL(.gz) output produced by
-    run_llm_judgments.py, i.e. one JSON record per line with at least the
-    fields `query_id`, `doc_id`, and `judgment`. The raw LLM judgment text
-    is parsed into an integer relevance label using Umbrela's
-    `parse_fewshot_response`.
+    Each INPUT_PATTERN is either a literal path or a glob pattern (quote it
+    to let this script expand it instead of the shell, e.g.
+    'data/judgment-batches/**/top-10-*-oss-*.json.gz', where `**` matches
+    across directories). Every matched file must contain the JSONL(.gz)
+    output produced by run_llm_judgments.py, i.e. one JSON record per line
+    with at least the fields `query_id`, `doc_id`, and `judgment`. The raw
+    LLM judgment text is parsed into an integer relevance label using
+    Umbrela's `parse_fewshot_response`.
     """
-    if output_file is None:
-        output_file = default_output_path(input_file)
+    input_files = resolve_input_files(input_patterns)
 
-    if output_file.exists() and not overwrite:
+    if output_file is not None and len(input_files) > 1:
         raise click.ClickException(
-            f"Output file already exists: {output_file}. Use --overwrite to replace it."
+            "--output can only be used when a single input file is matched "
+            f"({len(input_files)} files matched)."
         )
 
-    judgments, invalid_count = generate_qrels(input_file)
-    write_qrels(judgments, output_file)
+    for input_file in tqdm(input_files, desc="Generating qrels", unit="file"):
+        resolved_output_file = output_file or default_output_path(input_file)
 
-    click.echo(f"Wrote {len(judgments)} qrels to {output_file}")
-    if invalid_count:
-        click.echo(
-            f"{invalid_count} judgment(s) could not be parsed and default to 0",
-            err=True,
-        )
+        if resolved_output_file.exists() and not overwrite:
+            if len(input_files) > 1:
+                click.echo(
+                    f"Skipping {input_file}: output file already exists: "
+                    f"{resolved_output_file}. Use --overwrite to replace it.",
+                    err=True,
+                )
+                continue
+            raise click.ClickException(
+                f"Output file already exists: {resolved_output_file}. Use --overwrite to replace it."
+            )
 
-    relevance_counts = Counter(judgment.relevance for judgment in judgments)
-    for relevance in sorted(relevance_counts):
-        click.echo(f"  relevance {relevance}: {relevance_counts[relevance]}")
+        judgments, invalid_count = generate_qrels(input_file)
+        write_qrels(judgments, resolved_output_file)
+
+        click.echo(f"Wrote {len(judgments)} qrels to {resolved_output_file}")
+        if invalid_count:
+            click.echo(
+                f"{invalid_count} judgment(s) could not be parsed and default to 0",
+                err=True,
+            )
+
+        relevance_counts = Counter(judgment.relevance for judgment in judgments)
+        for relevance in sorted(relevance_counts):
+            click.echo(f"  relevance {relevance}: {relevance_counts[relevance]}")
 
 
 if __name__ == "__main__":

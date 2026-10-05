@@ -63,7 +63,7 @@ and model under a `.minima-cache` directory beside the input.
 Convert the LLM judgments into a TREC-style qrels file:
 
 ```
-./generate_qrels.py data/judgment-batches/trec32/top-10-batch-openai-gpt-oss-20b-bing.json.gz
+./generate_qrels.py 'data/judgment-batches/**/top-10-*-oss-*.json.gz'
 ```
 
 Each raw `judgment` string is parsed into an integer relevance label (0-3) using
