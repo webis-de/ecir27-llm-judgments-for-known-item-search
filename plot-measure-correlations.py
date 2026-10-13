@@ -58,7 +58,7 @@ DEFAULT_OUTPUT_DIR = REPO_ROOT / "data" / "plots" / "measure-correlations"
 NON_JUDGE_DIRS = {"known-item-removed"}
 
 # (TREC ToT directory name, short label used as the subplot title)
-TREC_YEARS = [("trec32", "TREC 32"), ("trec33", "TREC 33"), ("trec34", "TREC 34")]
+TREC_YEARS = [("trec32", "ToT'23"), ("trec33", "ToT'24"), ("trec34", "ToT'25")]
 
 # Evaluation measures to compare, in display order, mapped to their
 # trec_eval field name (see run-trec-eval's MEASURES) and a display label.
@@ -169,7 +169,6 @@ def render_plot(
         if is_first:
             ax.set_yticklabels(ax.get_yticklabels(), rotation=0)
 
-    fig.suptitle(f"{correlation_name} correlation between evaluation measures ({judge_name})")
     return fig
 
 
